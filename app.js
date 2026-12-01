@@ -32,6 +32,10 @@ const num = v => { const n = parseFloat(String(v ?? '').replace(',', '.')); retu
 const fmtOre = n => (Math.round(n * 100) / 100).toString().replace('.', ',');
 const MESI = ['Gennaio', 'Febbraio', 'Marzo', 'Aprile', 'Maggio', 'Giugno', 'Luglio', 'Agosto', 'Settembre', 'Ottobre', 'Novembre', 'Dicembre'];
 const VOCI_ORE = [['or', 'Ord. D'], ['sd', 'Straord. D'], ['on', 'Ord. N'], ['sn', 'Straord. N'], ['v', 'Viaggio'], ['rol', 'ROL']];
+// Tutte le colonne delle ore in Excel (D..J): la Malattia (J) si usa solo per le assenze (8.7)
+const VOCI_ORE_EXCEL = [...VOCI_ORE, ['malattia', 'Malattia']];
+// righe ore della pagina 2: nelle assenze compare anche la Malattia
+const vociVisibili = () => (stato.aperto?.dati?.assenza ? VOCI_ORE_EXCEL : VOCI_ORE);
 const ls = {
   get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (_) { return null; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) {} },
@@ -276,7 +280,9 @@ const stato = {
   mezziScelti: new Set(), // mezzi spuntati nel rapportino in compilazione
   autisti: new Map(),    // mezzo -> autista nel rapportino in compilazione
   arrivati: [],
-  aperto: null,          // rapportino aperto dal responsabile: { id, dati, blocchi }
+  assenze: [],           // voci di assenza con le colonne Excel delle ore (dal database, 8.7)
+  solleciti: new Map(),  // "AAAA-MM-GG|NOME" -> sollecito al caposquadra per un rapportino mancante (8.7)
+  aperto: null,         // rapportino aperto dal responsabile: { id, dati, blocchi }
   cartellaPronta: false,
   annulla: []            // funzioni per chiudere gli ascolti di Firestore all'uscita
 };
@@ -476,6 +482,8 @@ function avviaCompilazione() {
     riempiCapisquadra();
     disegnaOperai();
     mostraInfoElenchi();
+    disegnaGestioneAssenze();
+    if (!$('vistaConvalidati').hidden && convalidati.length) disegnaConvalidati(); // i mancanti usano l'elenco operai
   }, err => avviso(`Elenchi non disponibili: ${messaggioErrore(err)}`, 'errore'));
   stato.annulla.push(off);
   // elenco automezzi: lo gestisce il responsabile in "Elenchi e utenti"
@@ -1064,6 +1072,19 @@ function avviaResponsabile() {
   }, err => avviso(`Rapportini non disponibili: ${messaggioErrore(err)}`, 'errore'));
   stato.annulla.push(off);
 
+  // assenze (8.7): voci come FERIE o MALATTIA con le colonne Excel delle ore; le decide lo sviluppatore
+  const offA = onSnapshot(doc(db, 'elenchi', 'assenze'), snap => {
+    stato.assenze = snap.exists() && Array.isArray(snap.data().voci) ? snap.data().voci : ASSENZE_BASE.map(a => ({ ...a }));
+    disegnaGestioneAssenze();
+  }, () => {});
+  stato.annulla.push(offA);
+  // operai senza rapportino già sollecitati al caposquadra (rapportini mancanti, 8.7)
+  const offS = onSnapshot(collection(db, 'solleciti'), snap => {
+    stato.solleciti = new Map(snap.docs.map(d => [d.id, d.data()]));
+    if (!$('vistaConvalidati').hidden) disegnaConvalidati();
+  }, () => {});
+  stato.annulla.push(offS);
+
   // rapportini già convalidati (es. dal telefono o da casa) in attesa di essere scritti su Excel in ufficio
   const offDaScrivere = onSnapshot(query(collection(db, 'rapportini'), where('daScrivereExcel', '==', true)), snap => {
     stato.daScrivere = snap.docs.map(d => ({ id: d.id, ...d.data() }))
@@ -1111,10 +1132,13 @@ function voceRapportino(r) {
     ? `<div class="spunta-excel" title="Cartella: ${esc(r.cartellaExcel || '')}"><span class="spunta">✓</span>Scritto in Excel · ${esc(r.fileExcel)} · giorno ${giorno}</div>`
     : '<div class="spunta-excel no">⏳ Da scrivere in Excel</div>';
   const nOperai = (r.operai?.length || 0) - (r.operaiTolti?.length || 0) + (r.operaiAggiunti?.length || 0);
+  const sotto = r.assenza
+    ? `<span class="etichetta-assenza">Assenza</span> ${esc(operaiDelRapportino(r).join(', '))} · segnata da ${esc(r.compilatoDaNome || '')}`
+    : `Caposquadra ${esc(r.caposquadraNome)} · ${nOperai} operai${r.correttoDaNome ? ' · corretto dall\'ufficio' : ''}`;
   return `<button class="voce ${conv && r.fileExcel ? 'scritta' : ''}" data-id="${esc(r.id)}">
     <div class="voce-princ">
       <div class="voce-titolo">${esc(dataIT(r.data))} · ${esc(r.commessa)}${r.localita ? ` · ${esc(r.localita)}` : ''}</div>
-      <div class="voce-sotto">Caposquadra ${esc(r.caposquadraNome)} · ${nOperai} operai${r.correttoDaNome ? ' · corretto dall\'ufficio' : ''}</div>
+      <div class="voce-sotto">${sotto}</div>
       ${excel}
     </div>${extra}</button>`;
 }
@@ -1124,6 +1148,8 @@ function disegnaArrivati() {
   $('contaArrivati').textContent = n;
   $('contaArrivati').classList.toggle('zero', n === 0);
   $('listaArrivati').innerHTML = n ? stato.arrivati.map(voceRapportino).join('') : '<div class="nessuno">Nessun rapportino da convalidare</div>';
+  // i rapportini mancanti dei Convalidati contano anche gli arrivati
+  if (!$('vistaConvalidati').hidden && convalidati.length) disegnaConvalidati();
 }
 $('listaArrivati').addEventListener('click', e => {
   const v = e.target.closest('.voce');
@@ -1193,9 +1219,12 @@ function disegnaConvalidati() {
       && (!f.giorno || r.data === f.giorno) && (!f.commessa || r.commessa === f.commessa);
     const settimane = settimaneTutte.map(([l, s]) => [l, { ...s, voci: s.voci.filter(passa) }]).filter(([, s]) => s.voci.length);
     const trovati = settimane.reduce((s, [, x]) => s + x.voci.length, 0);
+    const mancanti = mancantiDelMese(mese);
+    const nMancanti = mancanti.reduce((s, x) => s + x.nomi.length, 0);
     return `<details class="periodo-mese" data-mese="${mese}" ${mesiAperti.has(mese) ? 'open' : ''}>
       <summary><span class="periodo-nome">${MESI[m - 1]} ${a}</span><span class="periodo-conta">${attivi ? `${trovati} su ${totale}` : `${totale} rapportin${totale === 1 ? 'o' : 'i'}`}</span></summary>
-      ${barraFiltri(mese, delMese, f, attivi, trovati, totale)}
+      ${barraFiltri(mese, delMese, f, attivi, trovati, totale, nMancanti)}
+      ${pannelloMancanti(mese, mancanti)}
       ${settimane.length ? '' : '<div class="nessuno">Nessun rapportino con questi filtri</div>'}
       ${settimane.map(([lunedi, s]) => {
         const l = new Date(lunedi + 'T00:00:00Z'), dom = new Date(l); dom.setUTCDate(l.getUTCDate() + 6);
@@ -1218,15 +1247,12 @@ function operaiDelRapportino(r) {
   const segnati = (r.operai || []).map(o => o.nome).filter(n => !tolti.includes(n));
   return [...segnati, ...(r.operaiAggiunti || []).filter(n => !segnati.includes(n))];
 }
-function barraFiltri(mese, voci, f, attivi, trovati, totale) {
+function barraFiltri(mese, voci, f, attivi, trovati, totale, nMancanti) {
   const ordina = v => [...new Set(v.filter(Boolean))].sort((x, y) => x.localeCompare(y, 'it'));
   const valori = {
     capo: ordina(voci.map(r => r.caposquadraNome)).map(v => [v, v]),
     operaio: ordina(voci.flatMap(operaiDelRapportino)).map(v => [v, v]),
-    giorno: [...new Set(voci.map(r => r.data).filter(Boolean))].sort().map(d => {
-      const [aa, mm, gg] = d.split('-').map(Number);
-      return [d, `${GIORNI_BREVI[new Date(Date.UTC(aa, mm - 1, gg)).getUTCDay()]} ${String(gg).padStart(2, '0')}/${String(mm).padStart(2, '0')}`];
-    }),
+    giorno: [...new Set(voci.map(r => r.data).filter(Boolean))].sort().map(d => [d, giornoBreve(d)]),
     commessa: ordina(voci.map(r => r.commessa)).map(v => [v, v])
   };
   return `<div class="filtri-mese" data-mese="${mese}">
@@ -1238,8 +1264,12 @@ function barraFiltri(mese, voci, f, attivi, trovati, totale) {
           ${opz.map(([v, t]) => `<option value="${esc(v)}" ${v === f[k] ? 'selected' : ''}>${esc(t)}</option>`).join('')}
         </select></label>`;
     }).join('')}
-    ${attivi ? `<div class="filtri-esito"><span>Trovati <b>${trovati}</b> su ${totale}</span>
-      <button type="button" class="btn piccolo" data-togli-filtri>Togli filtri</button></div>` : ''}
+    <div class="filtri-esito">
+      ${attivi ? `<span>Trovati <b>${trovati}</b> su ${totale}</span>
+        <button type="button" class="btn piccolo" data-togli-filtri>Togli filtri</button>` : ''}
+      <button type="button" class="btn piccolo ${mancantiAperti.has(mese) ? 'primario' : ''} ${nMancanti ? 'con-mancanti' : ''}" data-mancanti>
+        ${mancantiAperti.has(mese) ? 'Chiudi rapportini mancanti' : `Rapportini mancanti${nMancanti ? ` (${nMancanti})` : ' ✓'}`}</button>
+    </div>
   </div>`;
 }
 $('listaConvalidati').addEventListener('change', e => {
@@ -1252,14 +1282,267 @@ $('listaConvalidati').addEventListener('change', e => {
 // ricorda quali mesi sono aperti, così restano aperti quando arriva un nuovo rapportino
 $('listaConvalidati').addEventListener('toggle', e => {
   const d = e.target.closest('.periodo-mese');
+  const g = e.target.closest('.manc-tutti');
+  if (g) { if (g.open) giorniManc.add(g.dataset.giorno); else giorniManc.delete(g.dataset.giorno); return; }
   if (!d) return;
   if (d.open) mesiAperti.add(d.dataset.mese); else mesiAperti.delete(d.dataset.mese);
 }, true);
 $('listaConvalidati').addEventListener('click', e => {
   const togli = e.target.closest('[data-togli-filtri]');
   if (togli) { filtriMese.delete(togli.closest('.filtri-mese').dataset.mese); disegnaConvalidati(); return; }
+  const manc = e.target.closest('[data-mancanti]');
+  if (manc) {
+    const mese = manc.closest('.filtri-mese').dataset.mese;
+    if (mancantiAperti.has(mese)) mancantiAperti.delete(mese); else mancantiAperti.add(mese);
+    disegnaConvalidati();
+    return;
+  }
+  const vai = e.target.closest('[data-vai-giorno]');
+  if (vai) {
+    // clic sul giorno dei mancanti: filtro Giorno su quel giorno, per vedere quali squadre hanno mandato il rapportino
+    const mese = vai.dataset.vaiGiorno.slice(0, 7);
+    filtriMese.set(mese, { ...(filtriMese.get(mese) || {}), giorno: vai.dataset.vaiGiorno });
+    disegnaConvalidati();
+    return;
+  }
+  const mot = e.target.closest('[data-motivo]');
+  if (mot) { indicaMotivo(mot.dataset.motivo, mot.dataset.nome); return; }
   const v = e.target.closest('.voce');
   if (v) apriRapportino(convalidati.find(r => r.id === v.dataset.id));
+});
+
+// ---------------------------------------------------------------- rapportini mancanti e assenze (8.7)
+// Per ogni giorno lavorativo passato: gli operai dell'elenco che non sono in nessun rapportino (arrivato o convalidato).
+// Per ognuno l'ufficio indica il motivo:
+// - un'assenza (FERIE, MALATTIA, …): diventa un piccolo rapportino convalidato dall'ufficio ("Assenze (ufficio)"),
+//   scritto in Excel come gli altri (voce in colonna C, ore nelle colonne scelte nell'area sviluppatore);
+// - una dimenticanza: si aggiunge l'operaio a un rapportino di quel giorno, oppure si sollecita il caposquadra.
+// Le voci di assenza e le colonne sono state decise da Gianni guardando il file Excel (01/12/2026).
+const COLONNE_ASSENZA = [['or', 'OR (D)'], ['sd', 'SD (E)'], ['on', 'ON (F)'], ['sn', 'SN (G)'], ['v', 'V (H)'], ['rol', 'ROL/FERIE (I)'], ['malattia', 'Malattia (J)']];
+const ASSENZE_BASE = [
+  { voce: 'FERIE', colonne: ['rol'], ore: 8 },
+  { voce: 'MALATTIA', colonne: ['malattia'], ore: 8 },
+  { voce: 'COMM.26', colonne: ['rol'], ore: null },
+  { voce: 'SMONTO NOTTE', colonne: ['rol'], ore: 8 },
+  { voce: 'SMONTO NOTTE S/O', colonne: [], ore: null },
+  { voce: 'CORSO RFI', colonne: ['or', 'v'], ore: null },
+  { voce: 'ASSENTE', colonne: [], ore: null }
+];
+const CAPO_ASSENZE = 'Assenze (ufficio)';
+const mancantiAperti = new Set(); // mesi con l'elenco dei mancanti aperto
+const giorniManc = new Set();     // giorni senza nessun rapportino con l'elenco degli operai aperto
+const chiaveSollecito = (data, nome) => `${data}_${normCodice(nome)}`;
+const etichettaColonna = k => (COLONNE_ASSENZA.find(([c]) => c === k) || [k, k])[1];
+function giornoBreve(d) {
+  const [aa, mm, gg] = d.split('-').map(Number);
+  return `${GIORNI_BREVI[new Date(Date.UTC(aa, mm - 1, gg)).getUTCDay()]} ${String(gg).padStart(2, '0')}/${String(mm).padStart(2, '0')}`;
+}
+const GIORNI_LUNGHI = ['domenica', 'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato'];
+function giornoLungo(d) {
+  const [aa, mm, gg] = d.split('-').map(Number);
+  return `${GIORNI_LUNGHI[new Date(Date.UTC(aa, mm - 1, gg)).getUTCDay()]} ${dataIT(d)}`;
+}
+
+// Giorni lavorativi del mese fino a ieri (niente sabato, domenica e festivi), dal primo giorno che ha rapportini nel database
+function mancantiDelMese(mese) {
+  const operai = stato.elenchi.operai || [];
+  if (!operai.length) return [];
+  const tutti = [...convalidati, ...stato.arrivati];
+  const primo = tutti.reduce((min, r) => (r.data && (!min || r.data < min) ? r.data : min), '');
+  const d = new Date(); d.setDate(d.getDate() - 1);
+  const ieri = d.toLocaleDateString('sv-SE');
+  const [a, m] = mese.split('-').map(Number);
+  const esito = [];
+  for (let g = 1; g <= new Date(a, m, 0).getDate(); g++) {
+    const data = `${mese}-${String(g).padStart(2, '0')}`;
+    if (!primo || data < primo || data > ieri || giornoSpeciale(data)) continue;
+    const delGiorno = tutti.filter(r => r.data === data);
+    const presenti = new Set(delGiorno.flatMap(operaiDelRapportino).map(n => n.trim().toUpperCase()));
+    const nomi = operai.filter(n => !presenti.has(n.trim().toUpperCase()));
+    if (nomi.length) esito.push({ data, nomi, rapportini: delGiorno.length });
+  }
+  return esito;
+}
+
+function pannelloMancanti(mese, elenco) {
+  if (!mancantiAperti.has(mese)) return '';
+  if (!stato.elenchi.operai?.length) return '<div class="mancanti"><div class="nessuno">L\'elenco degli operai non è ancora arrivato.</div></div>';
+  if (!elenco.length) return '<div class="mancanti"><div class="ok-box">Nessun rapportino mancante in questo mese ✓</div></div>';
+  return `<div class="mancanti">
+    <p class="aiuto">Giorni lavorativi fino a ieri: operai dell'elenco che non sono in nessun rapportino (arrivato o convalidato) e senza un motivo indicato. Clic sul giorno per vedere i rapportini di quel giorno.</p>
+    ${elenco.map(x => {
+      const righe = x.nomi.map(n => {
+        const s = stato.solleciti.get(chiaveSollecito(x.data, n));
+        return `<div class="manc-operaio"><b>${esc(n)}</b>
+          ${s ? `<span class="etichetta">Sollecitato${s.il ? ` il ${esc(dataOraIT(s.il))}` : ''}</span>` : ''}
+          <button type="button" class="btn piccolo" data-motivo="${esc(x.data)}" data-nome="${esc(n)}">Indica motivo</button></div>`;
+      }).join('');
+      return `<div class="manc-giorno">
+        <div class="manc-titolo"><button type="button" class="link" data-vai-giorno="${x.data}">${esc(giornoBreve(x.data))}</button>
+          <span>${x.rapportini ? `${x.nomi.length} senza rapportino` : `<b>nessun rapportino in questo giorno</b> · ${x.nomi.length} operai`}</span></div>
+        ${x.rapportini ? righe : `<details class="manc-tutti" data-giorno="${x.data}" ${giorniManc.has(x.data) ? 'open' : ''}><summary>Mostra gli operai</summary>${righe}</details>`}
+      </div>`;
+    }).join('')}
+  </div>`;
+}
+
+async function indicaMotivo(data, nome) {
+  const voci = stato.assenze.length ? stato.assenze : ASSENZE_BASE;
+  const delGiorno = [...stato.arrivati, ...convalidati].filter(r => r.data === data && !r.assenza);
+  let azione = null;
+  const prom = finestra('Rapportino mancante', `
+    <p><b>${esc(nome)}</b> · ${esc(giornoLungo(data))}</p>
+    <label class="campo"><span>Motivo</span><select id="mtVoce">
+      ${voci.map((a, i) => `<option value="${i}">${esc(a.voce)}</option>`).join('')}
+      <option value="dim">Dimenticanza del caposquadra</option>
+    </select></label>
+    <div id="mtOre" class="mt-ore"></div>
+    <div id="mtDim" hidden>
+      ${delGiorno.length ? `<p>Se il caposquadra ha dimenticato di segnarlo, aggiungilo al rapportino della sua squadra:</p>
+        ${delGiorno.map(r => `<div class="manc-rapp"><span><b>${esc(r.commessa)}</b> · Caposquadra ${esc(r.caposquadraNome)} · ${operaiDelRapportino(r).length} operai
+          <span class="tenue">(${r.stato === 'convalidato' ? 'convalidato' : 'da convalidare'})</span></span>
+          <button type="button" class="btn piccolo" data-az="aggiungi" data-id="${esc(r.id)}">Aggiungi qui</button></div>`).join('')}`
+        : '<p>In questo giorno non è arrivato nessun rapportino.</p>'}
+      <p>Se manca proprio il rapportino, lo deve mandare il caposquadra:</p>
+      <button type="button" class="btn" data-az="sollecita">Sollecita il caposquadra (WhatsApp)</button>
+    </div>`,
+    [{ testo: 'Annulla', valore: false }, { testo: 'Salva e scrivi su Excel', valore: 'salva', primario: true }]);
+  const btnSalva = $('finestraBottoni').lastElementChild;
+  const aggiorna = () => {
+    const scelta = $('mtVoce').value;
+    $('mtDim').hidden = scelta !== 'dim';
+    btnSalva.hidden = scelta === 'dim';
+    if (scelta === 'dim') { $('mtOre').innerHTML = ''; return; }
+    const a = voci[Number(scelta)];
+    $('mtOre').innerHTML = a.colonne.length
+      ? `${a.colonne.map(k => `<label class="campo"><span>Ore in ${esc(etichettaColonna(k))}</span>
+          <input class="ore" inputmode="decimal" data-col="${k}" value="${a.ore ?? ''}" placeholder="scrivi le ore"></label>`).join('')}
+        <p class="aiuto">In Excel: <b>${esc(a.voce)}</b> nella colonna C e le ore nella colonna indicata.</p>`
+      : `<p class="aiuto">In Excel: solo <b>${esc(a.voce)}</b> nella colonna C, senza ore.</p>`;
+  };
+  $('mtVoce').onchange = aggiorna;
+  aggiorna();
+  $('mtDim').onclick = e => {
+    const b = e.target.closest('[data-az]');
+    if (!b) return;
+    azione = { tipo: b.dataset.az, id: b.dataset.id };
+    $('finestraBottoni').firstElementChild.click(); // chiude la finestra
+  };
+  // le ore si leggono prima che la finestra si chiuda (il contenuto resta, ma meglio averle subito)
+  let ore = null, voce = null;
+  btnSalva.addEventListener('click', () => {
+    const a = voci[Number($('mtVoce').value)];
+    voce = a?.voce;
+    ore = Object.fromEntries([...document.querySelectorAll('#mtOre [data-col]')].map(i => [i.dataset.col, i.value.trim().replace('.', ',')]));
+  }, { capture: true });
+  const esito = await prom;
+
+  if (azione?.tipo === 'aggiungi') {
+    aggiungiOperaioA(delGiorno.find(r => r.id === azione.id), nome);
+  } else if (azione?.tipo === 'sollecita') {
+    const testo = `Ciao, manca il rapportino di ${giornoLungo(data)} per ${nome}. Per favore mandalo dall'app Rapportino di Cantiere. Grazie`;
+    window.open('https://wa.me/?text=' + encodeURIComponent(testo), '_blank');
+    try {
+      await setDoc(doc(db, 'solleciti', chiaveSollecito(data, nome)),
+        { data, mese: data.slice(0, 7), nome, il: serverTimestamp(), daNome: stato.utente.nome });
+    } catch (err) { avviso(messaggioErrore(err), 'errore'); }
+  } else if (esito === 'salva' && voce) {
+    const sbagliate = Object.values(ore).filter(v => v && (num(v) <= 0 || num(v) > 24));
+    if (sbagliate.length) { avviso('Ore non valide: scrivi un numero da 0,5 a 24', 'errore'); return indicaMotivo(data, nome); }
+    if (Object.keys(ore).length && !Object.values(ore).some(v => num(v) > 0)) { avviso(`Scrivi le ore per ${voce}`, 'errore'); return indicaMotivo(data, nome); }
+    await salvaAssenza(nome, data, voce, ore);
+  }
+}
+
+// L'assenza diventa un rapportino dell'ufficio (le regole del database non cambiano: lo crea il responsabile come
+// quando compila al posto del caposquadra) e passa subito dalla convalida normale: Excel, archivio, telefono, Ponte PC.
+async function salvaAssenza(nome, data, voce, ore) {
+  const vuote = () => Object.fromEntries(VOCI_ORE_EXCEL.map(([k]) => [k, '']));
+  const blocco = {
+    righe: [{ commessa: voce, entrata: '', uscita: '', pausa: '' }, { commessa: '', entrata: '', uscita: '', pausa: '' }],
+    ore: { t1: { ...vuote(), ...ore }, t2: vuote() },
+    operai: [nome]
+  };
+  const ref = doc(collection(db, 'rapportini'));
+  const dati = {
+    stato: 'arrivato', assenza: true,
+    data, mese: data.slice(0, 7), commessa: voce, localita: '', responsabileCommessa: '',
+    caposquadraUid: stato.utente.uid, caposquadraNome: CAPO_ASSENZE,
+    compilatoDaUfficio: true, compilatoDaNome: stato.utente.nome,
+    operai: [{ nome }], automezzi: [], autistiMezzi: [],
+    intestazione: Object.fromEntries(Object.keys(INTESTAZIONE_BASE).map(k => [k, intestazione[k] ?? INTESTAZIONE_BASE[k]])),
+    mensaDalle: '', mensaAlle: '', lavorazioni: '', altreNotizie: '', controlli: '',
+    blocchi: [blocco],
+    compilatoIl: new Date().toISOString(),
+    inviatoIl: serverTimestamp(),
+    versioneApp: self.APP_VERSION
+  };
+  try { await setDoc(ref, dati); }
+  catch (err) { await finestra('Assenza non salvata', `<p>${esc(messaggioErrore(err))}</p>`); return; }
+  apriRapportino({ ...dati, id: ref.id, inviatoIl: new Date() });
+  $('btnConvalida').click(); // stessa convalida dei rapportini: su Excel subito, oppure dopo dal PC
+}
+
+// Operaio dimenticato dal caposquadra: si apre il rapportino della squadra con l'operaio già aggiunto nella pagina 2
+function aggiungiOperaioA(r, nome) {
+  if (!r) return;
+  apriRapportino(r);
+  const ap = stato.aperto;
+  if (ap.tolti.includes(nome)) ap.tolti = ap.tolti.filter(n => n !== nome);
+  else if (!ap.aggiunti.includes(nome) && !(ap.dati.operai || []).some(o => o.nome === nome)) ap.aggiunti.push(nome);
+  const b0 = ap.blocchi[0];
+  if (b0 && !b0.operai.includes(nome)) b0.operai.push(nome);
+  ridisegnaRapportino();
+  avviso(`${nome} aggiunto: controlla i suoi orari (clic sui "…") e le ore, poi salva o convalida`, 'ok');
+}
+
+// ---- area sviluppatore: voci di assenza (colonne Excel delle ore e ore proposte)
+function disegnaGestioneAssenze() {
+  if (!$('listaAssenze')) return;
+  const commesse = stato.elenchi.commesse || [];
+  $('listaAssenze').innerHTML = stato.assenze.length ? stato.assenze.map((a, i) => `<div class="voce-assenza" data-i="${i}">
+      <div class="voce-titolo">${esc(a.voce)}${commesse.length && !commesse.includes(a.voce) ? ' <span class="tenue">(non è nell\'elenco del file Excel)</span>' : ''}</div>
+      <div class="assenza-colonne">${COLONNE_ASSENZA.map(([k, et]) => `<label class="chip ${a.colonne.includes(k) ? 'si' : ''}">
+        <input type="checkbox" data-col="${k}" ${a.colonne.includes(k) ? 'checked' : ''}>${esc(et)}</label>`).join('')}</div>
+      <label class="assenza-ore"><span>Ore proposte</span><input class="ore" inputmode="decimal" data-ore value="${esc(a.ore ?? '')}" placeholder="da scrivere"></label>
+      <button class="btn piccolo pericolo" type="button" data-togli-assenza>Togli</button>
+    </div>`).join('')
+    : '<div class="nessuno">Nessuna voce di assenza.</div>';
+  const libere = commesse.filter(c => !stato.assenze.some(a => a.voce === c));
+  $('assenzaVoce').innerHTML = '<option value="">— Scegli dall\'elenco del file Excel —</option>' + libere.map(c => `<option>${esc(c)}</option>`).join('');
+}
+async function salvaAssenze(voci, testoOk) {
+  try {
+    await setDoc(doc(db, 'elenchi', 'assenze'), { voci, aggiornatoIl: serverTimestamp(), aggiornatoDa: stato.utente.nome });
+    if (testoOk) avviso(testoOk, 'ok');
+  } catch (err) { avviso(messaggioErrore(err), 'errore'); disegnaGestioneAssenze(); }
+}
+$('listaAssenze').addEventListener('change', e => {
+  const riga = e.target.closest('.voce-assenza');
+  if (!riga) return;
+  const voci = stato.assenze.map(a => ({ ...a, colonne: [...a.colonne] }));
+  const a = voci[Number(riga.dataset.i)];
+  if (e.target.dataset.col) {
+    const k = e.target.dataset.col;
+    a.colonne = e.target.checked ? COLONNE_ASSENZA.map(([c]) => c).filter(c => c === k || a.colonne.includes(c)) : a.colonne.filter(c => c !== k);
+  } else if (e.target.dataset.ore !== undefined) {
+    const v = e.target.value.trim();
+    a.ore = v === '' ? null : num(v);
+  } else return;
+  salvaAssenze(voci, `${a.voce}: salvato`);
+});
+$('listaAssenze').addEventListener('click', async e => {
+  if (!e.target.closest('[data-togli-assenza]')) return;
+  const i = Number(e.target.closest('.voce-assenza').dataset.i);
+  const a = stato.assenze[i];
+  if (!await conferma('Togliere la voce?', `<p><b>${esc(a.voce)}</b> non comparirà più tra i motivi dei rapportini mancanti.</p>`, 'Togli')) return;
+  salvaAssenze(stato.assenze.filter((_, x) => x !== i), 'Voce tolta');
+});
+$('formAssenza').addEventListener('submit', e => {
+  e.preventDefault();
+  const voce = $('assenzaVoce').value;
+  if (!voce) return;
+  salvaAssenze([...stato.assenze, { voce, colonne: [], ore: null }], `Aggiunta: ${voce}. Ora scegli la colonna delle ore`);
 });
 
 // ---------------------------------------------------------------- dettaglio
@@ -1829,7 +2112,7 @@ function disegnaBlocchi() {
           </div>
           <div class="tabella-scorri tab-ore"><table class="tab">
             <thead><tr><th></th><th>1° turno</th><th>2° turno</th></tr></thead>
-            <tbody>${VOCI_ORE.map(([k, et]) => `<tr><th>${et}</th>
+            <tbody>${vociVisibili().map(([k, et]) => `<tr><th>${et}</th>
               <td><input class="ore" inputmode="decimal" data-t="t1" data-k="${k}" value="${esc(b.ore.t1[k])}"></td>
               <td><input class="ore" inputmode="decimal" data-t="t2" data-k="${k}" value="${esc(b.ore.t2[k])}"></td></tr>`).join('')}
               <tr><th>Totale ore</th><td class="calc" data-calc="ore1"></td><td class="calc" data-calc="ore2"></td></tr>
@@ -1855,7 +2138,7 @@ function calcolaBlocco(i) {
     tot += parz;
   });
   set('totTurni', tot);
-  ['t1', 't2'].forEach((t, x) => set(`ore${x + 1}`, VOCI_ORE.reduce((s, [k]) => s + num(b.ore[t][k]), 0)));
+  ['t1', 't2'].forEach((t, x) => set(`ore${x + 1}`, vociVisibili().reduce((s, [k]) => s + num(b.ore[t][k]), 0)));
 }
 
 $('blocchi').addEventListener('input', e => {
@@ -1945,9 +2228,10 @@ function calcolaRecordDi(dati, blocchi, listaOperai) {
     const nomeB = blocchi.length > 1 ? `Blocco ${i + 1}` : 'Il blocco';
     let qualcosa = false;
     ['t1', 't2'].forEach((t, x) => {
-      const ore = Object.fromEntries(VOCI_ORE.map(([k]) => [k, num(b.ore[t][k])]));
+      const ore = Object.fromEntries(VOCI_ORE_EXCEL.map(([k]) => [k, num(b.ore[t][k])]));
       const somma = Object.values(ore).reduce((s, v) => s + v, 0);
-      if (somma <= 0) return;
+      // un'assenza (8.7) si scrive anche senza ore (es. ASSENTE: solo la voce in colonna C), ma solo nel 1° turno
+      if (somma <= 0 && !(dati.assenza && x === 0)) return;
       qualcosa = true;
       if (Object.values(ore).some(v => v < 0 || v > 24)) errori.push(`${nomeB}, ${x + 1}° turno: ore non valide`);
       const commessa = b.righe[x].commessa || (x === 1 ? b.righe[0].commessa : '') || dati.commessa;
@@ -1958,7 +2242,7 @@ function calcolaRecordDi(dati, blocchi, listaOperai) {
         const chiave = `${nome}|${x + 1}`;
         if (visti.has(chiave)) errori.push(`${nome}: ${x + 1}° turno presente in due blocchi`);
         visti.set(chiave, true);
-        records.push({ workerName: nome, turno: x + 1, cantiere: commessa, commessa, ...ore, malattia: 0 });
+        records.push({ workerName: nome, turno: x + 1, cantiere: commessa, commessa, ...ore });
       });
     });
     if (qualcosa && b.operai.length === 0) errori.push(`${nomeB}: spunta gli operai a cui vale, oppure togli il blocco`);
@@ -1977,7 +2261,7 @@ function calcolaRecord() {
 
 function aggiornaRiepilogo() {
   const { records, errori, avvisi } = calcolaRecord();
-  const totale = records.reduce((s, r) => s + VOCI_ORE.reduce((x, [k]) => x + r[k], 0), 0);
+  const totale = records.reduce((s, r) => s + VOCI_ORE_EXCEL.reduce((x, [k]) => x + r[k], 0), 0);
   const speciale = giornoSpeciale(stato.aperto?.dati?.data);
   $('riepilogoOre').innerHTML =
     (speciale ? `<p class="aiuto"><b>${esc(speciale)}</b>: le ore di lavoro proposte sono tutte straordinario.</p>` : '') +
@@ -2023,7 +2307,7 @@ function stampaRetro(r) {
       tot += parz;
       return { ...rg, sub, parz };
     });
-    const totOre = t => VOCI_ORE.reduce((s, [k]) => s + num(b.ore[t][k]), 0);
+    const totOre = t => (r.assenza ? VOCI_ORE_EXCEL : VOCI_ORE).reduce((s, [k]) => s + num(b.ore[t][k]), 0);
     return `<div class="retro-blocco">
       <table class="retro-tab retro-turno">
         <caption>TURNO DI LAVORO</caption>
@@ -2038,7 +2322,7 @@ function stampaRetro(r) {
           ${b.nota?.trim() ? `<div class="retro-nota"><b>Nota:</b> ${esc(b.nota.trim())}</div>` : ''}</div>
         <table class="retro-tab retro-ore">
           <thead><tr><th></th><th>1° TURNO</th><th>2° TURNO</th></tr></thead>
-          <tbody>${VOCI_ORE.map(([k, et]) => `<tr><th>${et}</th><td>${vuoto(num(b.ore.t1[k]))}</td><td>${vuoto(num(b.ore.t2[k]))}</td></tr>`).join('')}
+          <tbody>${(r.assenza ? VOCI_ORE_EXCEL : VOCI_ORE).map(([k, et]) => `<tr><th>${et}</th><td>${vuoto(num(b.ore.t1[k]))}</td><td>${vuoto(num(b.ore.t2[k]))}</td></tr>`).join('')}
             <tr class="retro-totale"><th>TOTALE ORE</th><td colspan="2">${vuoto(totOre('t1') + totOre('t2'))}</td></tr></tbody>
         </table>
       </div>
@@ -2185,7 +2469,7 @@ function percorsoHTML(cartella, file, giorno, righe = []) {
   </div>`;
 }
 
-const etichettaTurno =v => [v.commessa || '(senza commessa)', ...VOCI_ORE.filter(([k]) => v[k]).map(([k, et]) => `${et} ${fmtOre(v[k])}`)].join(' · ');
+const etichettaTurno =v => [v.commessa || '(senza commessa)', ...VOCI_ORE_EXCEL.filter(([k]) => v[k]).map(([k, et]) => `${et} ${fmtOre(v[k])}`)].join(' · ');
 
 async function convalidaSenzaExcel(dati, blocchi) {
   const campi = {
@@ -2205,7 +2489,7 @@ async function convalidaSenzaExcel(dati, blocchi) {
   await finestra(eraConv ? 'Modifiche salvate' : 'Convalidato (in attesa di Excel)',
     `<p>${eraConv ? 'Le ore aggiornate sono state salvate.' : 'Il rapportino è stato convalidato e spostato tra i <b>Convalidati</b>.'}</p>
      <p>Quando apri l'app sul <b>PC dell'ufficio</b>, premi il tasto in alto <b>"Scrivi tutti su Excel"</b> per scriverlo nei file Excel e nell'archivio.</p>`);
-  mostraVista(eraConv ? 'convalidati' : 'arrivati');
+  mostraVista(eraConv || dati.assenza ? 'convalidati' : 'arrivati');
 }
 
 $('btnConvalida').onclick = async () => {
@@ -2342,7 +2626,7 @@ $('btnConvalida').onclick = async () => {
       ${percorsoHTML(CartellaExcel.name(), fileName, giorno, righe)}
       ${esitoArchivio}
       <p>Il rapportino è tra i convalidati.</p>`);
-    mostraVista(dati.stato === 'convalidato' ? 'convalidati' : 'arrivati');
+    mostraVista(dati.stato === 'convalidato' || dati.assenza ? 'convalidati' : 'arrivati');
   } catch (err) {
     const msg = /NoModificationAllowed|InvalidState|being used|in uso/i.test(`${err.name} ${err.message}`)
       ? 'il file è in uso (forse aperto in Excel): chiudilo e riprova' : messaggioErrore(err);

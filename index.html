@@ -480,6 +480,17 @@
           </details>
         </div>
 
+        <h2>Assenze (rapportini mancanti)</h2>
+        <div class="scheda">
+          <p class="aiuto">Voci del file Excel che non sono cantieri (ferie, malattia…). Per ognuna spunta la colonna dove vanno le ore e scrivi le ore da proporre; lasciale vuote se cambiano ogni volta.
+            Si usano nei Convalidati: "Rapportini mancanti" → "Indica motivo". Le modifiche si salvano da sole.</p>
+          <div id="listaAssenze" class="elenco"></div>
+          <form id="formAssenza" class="riga-festivo">
+            <label class="campo"><span>Nuova voce</span><select id="assenzaVoce"></select></label>
+            <button class="btn primario" type="submit">Aggiungi</button>
+          </form>
+        </div>
+
         <h2>Giorni festivi</h2>
         <div class="scheda">
           <p class="aiuto">Sabato, domenica e festivi: le ore di lavoro proposte sono tutte straordinario (Straord. D di giorno, Straord. N di notte); il viaggio resta viaggio.

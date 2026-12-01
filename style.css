@@ -568,6 +568,31 @@ button.o-p { cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .filtro.attivo select { border-color: var(--primario); box-shadow: 0 0 0 1px var(--primario); font-weight: 700; }
 .filtri-esito { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: .92rem; }
 .periodo-mese > .nessuno { padding: 6px 14px 14px; }
+/* rapportini mancanti (8.7) */
+.btn.con-mancanti:not(.primario) { border-color: #c0392b; color: #c0392b; font-weight: 700; }
+.mancanti { margin: 0 14px 12px; padding: 10px 12px; border: 1.5px solid #e3b5ae; border-radius: 8px; background: #fdf5f3; display: flex; flex-direction: column; gap: 10px; }
+[data-tema="scuro"] .mancanti { background: transparent; }
+.mancanti .aiuto { margin: 0; }
+.manc-giorno { border-top: 1px dashed var(--bordo); padding-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.manc-titolo { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.manc-titolo .link { font-weight: 800; font-size: 1rem; }
+.manc-titolo span { color: var(--testo-tenue); font-size: .9rem; }
+.manc-operaio { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding-left: 10px; }
+.manc-operaio b { min-width: 160px; }
+.manc-operaio .btn { margin-left: auto; }
+.manc-giorno summary { cursor: pointer; color: var(--primario); font-weight: 600; padding-left: 10px; }
+.manc-rapp { display: flex; align-items: center; gap: 10px; justify-content: space-between; padding: 6px 0; border-bottom: 1px dashed var(--bordo); }
+.manc-rapp .btn { white-space: nowrap; flex-shrink: 0; }
+.mt-ore { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; }
+.mt-ore input.ore { width: 110px; }
+.etichetta-assenza { display: inline-block; font-size: .75rem; font-weight: 800; padding: 1px 8px; border-radius: 10px; background: #fde7c8; color: #8a4b00; margin-right: 4px; }
+/* area sviluppatore: voci di assenza */
+.voce-assenza { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; padding: 10px 0; border-bottom: 1px solid var(--bordo); align-items: center; }
+.voce-assenza .voce-titolo { grid-column: 1 / -1; }
+.assenza-colonne { display: flex; flex-wrap: wrap; gap: 6px; grid-column: 1 / -1; }
+.assenza-colonne .chip { font-size: .82rem; }
+.assenza-ore { display: flex; align-items: center; gap: 8px; font-size: .85rem; color: var(--testo-tenue); }
+.assenza-ore input { width: 110px; }
 .settimana-titolo { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 0 6px; border-top: 1px dashed var(--bordo); font-size: .92rem; }
 .settimana-titolo span:not(.periodo-conta) { color: var(--testo-tenue); flex: 1; }
 
