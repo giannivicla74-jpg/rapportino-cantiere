@@ -1412,6 +1412,8 @@ function apriRapportino(r) {
     aggiunti: [...(r.operaiAggiunti || [])], // operai non segnati dal caposquadra, aggiunti dall'ufficio
     tolti: [...(r.operaiTolti || [])]        // operai segnati per sbaglio dal caposquadra, tolti dall'ufficio
   };
+  // nota del blocco (promemoria dell'ufficio): una nota rimasta vuota torna ad essere il tasto "+ Aggiungi nota"
+  stato.aperto.blocchi.forEach(b => { if (typeof b.nota === 'string' && !b.nota.trim()) delete b.nota; });
   disegnaFronte(r);
   disegnaBlocchi();
   aggiornaInfoScrittura();
@@ -1651,6 +1653,9 @@ async function dopoCambioOrari() {
     const conOrari = presenti.filter(o => CAMPI_ORARI.some(k => o[k]));
     const blocchi = blocchiIniziali({ ...stato.aperto.dati, operai: conOrari });
     presenti.forEach(o => { if (!blocchi.some(b => b.operai.includes(o.nome))) blocchi[0].operai.push(o.nome); });
+    // le note dei riquadri vecchi non si perdono: vanno tutte nel primo riquadro
+    const note = stato.aperto.blocchi.map(b => (b.nota || '').trim()).filter(Boolean);
+    if (note.length) blocchi[0].nota = note.join('\n\n');
     stato.aperto.blocchi = blocchi;
     ridisegnaRapportino();
     aggiornaRiepilogo();
@@ -1763,6 +1768,10 @@ function disegnaBlocchi() {
               ${liberi.map(n => `<option>${esc(n)}</option>`).join('')}
             </select>` : ''}
             ${aggiunti.length ? '<div class="aiuto">Con il bordo tratteggiato: aggiunti dall\'ufficio.</div>' : ''}
+            ${typeof b.nota === 'string'
+              ? `<label class="nota-blocco"><span class="box-operai-titolo">NOTA</span>
+                  <textarea data-nota rows="3" maxlength="2000" placeholder="Promemoria per l'ufficio (non va su Excel)">${esc(b.nota)}</textarea></label>`
+              : `<button type="button" class="btn piccolo aggiungi-nota" data-azione="nota">+ Aggiungi nota</button>`}
           </div>
           <div class="tabella-scorri tab-ore"><table class="tab">
             <thead><tr><th></th><th>1° turno</th><th>2° turno</th></tr></thead>
@@ -1803,6 +1812,7 @@ $('blocchi').addEventListener('input', e => {
   const el = e.target;
   if (el.dataset.riga !== undefined) b.righe[parseInt(el.dataset.riga)][el.dataset.k] = el.value;
   else if (el.dataset.t) b.ore[el.dataset.t][el.dataset.k] = el.value;
+  else if (el.dataset.nota !== undefined) { b.nota = el.value; return; }
   else if (el.dataset.operaio !== undefined) {
     const n = el.dataset.operaio;
     b.operai = el.checked ? [...new Set([...b.operai, n])] : b.operai.filter(x => x !== n);
@@ -1841,6 +1851,13 @@ $('blocchi').addEventListener('click', e => {
   if (az === 'togli') bl.splice(i, 1);
   if (az === 'tutti') bl[i].operai = tuttiGliOperai();
   if (az === 'nessuno') bl[i].operai = [];
+  if (az === 'nota') {
+    // apre la casella della nota del blocco e ci mette subito il cursore
+    bl[i].nota = '';
+    disegnaBlocchi();
+    document.querySelector(`.blocco[data-b="${i}"] textarea[data-nota]`)?.focus();
+    return;
+  }
   if (az === 'soloviaggio') {
     // giornata di solo viaggio (es. trasferta a Milano): uscita - entrata - pausa, tutto in Viaggio; la pausa si toglie solo se c'è
     const ore = bl[i].righe.map(r => { const sub = differenzaOre(r.entrata, r.uscita); return sub ? Math.max(0, sub - num(r.pausa)) : 0; });
@@ -1963,7 +1980,8 @@ function stampaRetro(r) {
           ${t === 0 ? `<td rowspan="${righe.length}" class="retro-tot">${vuoto(tot)}</td>` : ''}</tr>`).join('')}</tbody>
       </table>
       <div class="retro-sotto">
-        <div class="retro-operai"><b>Operai:</b> ${b.operai.map(esc).join(', ') || '—'}</div>
+        <div class="retro-operai"><b>Operai:</b> ${b.operai.map(esc).join(', ') || '—'}
+          ${b.nota?.trim() ? `<div class="retro-nota"><b>Nota:</b> ${esc(b.nota.trim())}</div>` : ''}</div>
         <table class="retro-tab retro-ore">
           <thead><tr><th></th><th>1° TURNO</th><th>2° TURNO</th></tr></thead>
           <tbody>${VOCI_ORE.map(([k, et]) => `<tr><th>${et}</th><td>${vuoto(num(b.ore.t1[k]))}</td><td>${vuoto(num(b.ore.t2[k]))}</td></tr>`).join('')}
