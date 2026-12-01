@@ -1147,7 +1147,7 @@ function caricaConvalidati() {
   }, err => avviso(messaggioErrore(err), 'errore'));
   stato.annulla.push(() => offConvalidati && offConvalidati());
 }
-$('annoConvalidati').addEventListener('change', () => { mesiAperti.clear(); caricaConvalidati(); });
+$('annoConvalidati').addEventListener('change', () => { mesiAperti.clear(); filtriMese.clear(); caricaConvalidati(); });
 
 // Settimana ISO (lunedì-domenica): numero e lunedì della settimana di una data "AAAA-MM-GG"
 function settimanaDi(iso) {
@@ -1182,11 +1182,21 @@ function disegnaConvalidati() {
   if (!mesiAperti.size) mesiAperti.add(mesiOrdinati[0]); // il mese più recente parte aperto
 
   box.innerHTML = mesiOrdinati.map(mese => {
-    const settimane = [...perMese.get(mese).entries()].sort((a, b) => b[0].localeCompare(a[0]));
-    const totale = settimane.reduce((s, [, x]) => s + x.voci.length, 0);
+    const settimaneTutte = [...perMese.get(mese).entries()].sort((a, b) => b[0].localeCompare(a[0]));
+    const delMese = settimaneTutte.flatMap(([, s]) => s.voci);
+    const totale = delMese.length;
     const [a, m] = mese.split('-').map(Number);
+    // filtri del mese: ognuno tiene i suoi; si sommano (caposquadra E operaio E giorno E commessa)
+    const f = filtriMese.get(mese) || {};
+    const attivi = FILTRI_CONVALIDATI.some(([k]) => f[k]);
+    const passa = r => (!f.capo || r.caposquadraNome === f.capo) && (!f.operaio || operaiDelRapportino(r).includes(f.operaio))
+      && (!f.giorno || r.data === f.giorno) && (!f.commessa || r.commessa === f.commessa);
+    const settimane = settimaneTutte.map(([l, s]) => [l, { ...s, voci: s.voci.filter(passa) }]).filter(([, s]) => s.voci.length);
+    const trovati = settimane.reduce((s, [, x]) => s + x.voci.length, 0);
     return `<details class="periodo-mese" data-mese="${mese}" ${mesiAperti.has(mese) ? 'open' : ''}>
-      <summary><span class="periodo-nome">${MESI[m - 1]} ${a}</span><span class="periodo-conta">${totale} rapportin${totale === 1 ? 'o' : 'i'}</span></summary>
+      <summary><span class="periodo-nome">${MESI[m - 1]} ${a}</span><span class="periodo-conta">${attivi ? `${trovati} su ${totale}` : `${totale} rapportin${totale === 1 ? 'o' : 'i'}`}</span></summary>
+      ${barraFiltri(mese, delMese, f, attivi, trovati, totale)}
+      ${settimane.length ? '' : '<div class="nessuno">Nessun rapportino con questi filtri</div>'}
       ${settimane.map(([lunedi, s]) => {
         const l = new Date(lunedi + 'T00:00:00Z'), dom = new Date(l); dom.setUTCDate(l.getUTCDate() + 6);
         return `<div class="periodo-settimana">
@@ -1197,6 +1207,48 @@ function disegnaConvalidati() {
     </details>`;
   }).join('');
 }
+
+// ---- filtri dei Convalidati (per ogni mese; filtrano i rapportini già caricati, nessuna lettura in più)
+const filtriMese = new Map(); // mese "AAAA-MM" -> { capo, operaio, giorno, commessa }
+const FILTRI_CONVALIDATI = [['capo', 'Caposquadra'], ['operaio', 'Operaio'], ['giorno', 'Giorno'], ['commessa', 'Commessa']];
+const GIORNI_BREVI = ['dom', 'lun', 'mar', 'mer', 'gio', 'ven', 'sab'];
+// operai del rapportino: segnati dal caposquadra meno quelli tolti, più quelli aggiunti dall'ufficio
+function operaiDelRapportino(r) {
+  const tolti = r.operaiTolti || [];
+  const segnati = (r.operai || []).map(o => o.nome).filter(n => !tolti.includes(n));
+  return [...segnati, ...(r.operaiAggiunti || []).filter(n => !segnati.includes(n))];
+}
+function barraFiltri(mese, voci, f, attivi, trovati, totale) {
+  const ordina = v => [...new Set(v.filter(Boolean))].sort((x, y) => x.localeCompare(y, 'it'));
+  const valori = {
+    capo: ordina(voci.map(r => r.caposquadraNome)).map(v => [v, v]),
+    operaio: ordina(voci.flatMap(operaiDelRapportino)).map(v => [v, v]),
+    giorno: [...new Set(voci.map(r => r.data).filter(Boolean))].sort().map(d => {
+      const [aa, mm, gg] = d.split('-').map(Number);
+      return [d, `${GIORNI_BREVI[new Date(Date.UTC(aa, mm - 1, gg)).getUTCDay()]} ${String(gg).padStart(2, '0')}/${String(mm).padStart(2, '0')}`];
+    }),
+    commessa: ordina(voci.map(r => r.commessa)).map(v => [v, v])
+  };
+  return `<div class="filtri-mese" data-mese="${mese}">
+    ${FILTRI_CONVALIDATI.map(([k, et]) => {
+      // un valore scelto che non c'è più (es. rapportino eliminato) resta nel menu, così si vede e si può togliere
+      const opz = f[k] && !valori[k].some(([v]) => v === f[k]) ? [[f[k], f[k]], ...valori[k]] : valori[k];
+      return `<label class="filtro ${f[k] ? 'attivo' : ''}"><span>${et}</span>
+        <select data-filtro="${k}"><option value="">Tutti</option>
+          ${opz.map(([v, t]) => `<option value="${esc(v)}" ${v === f[k] ? 'selected' : ''}>${esc(t)}</option>`).join('')}
+        </select></label>`;
+    }).join('')}
+    ${attivi ? `<div class="filtri-esito"><span>Trovati <b>${trovati}</b> su ${totale}</span>
+      <button type="button" class="btn piccolo" data-togli-filtri>Togli filtri</button></div>` : ''}
+  </div>`;
+}
+$('listaConvalidati').addEventListener('change', e => {
+  const sel = e.target.closest('[data-filtro]');
+  if (!sel) return;
+  const mese = sel.closest('.filtri-mese').dataset.mese;
+  filtriMese.set(mese, { ...(filtriMese.get(mese) || {}), [sel.dataset.filtro]: sel.value });
+  disegnaConvalidati();
+});
 // ricorda quali mesi sono aperti, così restano aperti quando arriva un nuovo rapportino
 $('listaConvalidati').addEventListener('toggle', e => {
   const d = e.target.closest('.periodo-mese');
@@ -1204,6 +1256,8 @@ $('listaConvalidati').addEventListener('toggle', e => {
   if (d.open) mesiAperti.add(d.dataset.mese); else mesiAperti.delete(d.dataset.mese);
 }, true);
 $('listaConvalidati').addEventListener('click', e => {
+  const togli = e.target.closest('[data-togli-filtri]');
+  if (togli) { filtriMese.delete(togli.closest('.filtri-mese').dataset.mese); disegnaConvalidati(); return; }
   const v = e.target.closest('.voce');
   if (v) apriRapportino(convalidati.find(r => r.id === v.dataset.id));
 });

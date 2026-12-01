@@ -561,6 +561,13 @@ button.o-p { cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .periodo-nome { flex: 1; }
 .periodo-conta { font-size: .8rem; font-weight: 700; padding: 2px 10px; border-radius: 10px; background: var(--evidenza); color: var(--testo-tenue); white-space: nowrap; }
 .periodo-settimana { padding: 4px 14px 14px; }
+/* filtri di ogni mese nei Convalidati */
+.filtri-mese { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px 10px; padding: 4px 14px 10px; align-items: end; }
+.filtro { display: flex; flex-direction: column; gap: 3px; font-size: .78rem; font-weight: 700; color: var(--testo-tenue); text-transform: uppercase; letter-spacing: .03em; min-width: 0; }
+.filtro select { min-height: 38px; font-size: .92rem; text-transform: none; letter-spacing: 0; font-weight: 500; width: 100%; }
+.filtro.attivo select { border-color: var(--primario); box-shadow: 0 0 0 1px var(--primario); font-weight: 700; }
+.filtri-esito { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: .92rem; }
+.periodo-mese > .nessuno { padding: 6px 14px 14px; }
 .settimana-titolo { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 0 6px; border-top: 1px dashed var(--bordo); font-size: .92rem; }
 .settimana-titolo span:not(.periodo-conta) { color: var(--testo-tenue); flex: 1; }
 
