@@ -282,6 +282,49 @@ function Test-NomeArchivioSicuro([string]$nome) {
   return ($nome -match '\.(html|pdf)$')
 }
 
+# PDF del rapportino (Ponte 1.1): lo stampa Edge (o Chrome) senza finestra, come "Stampa > Salva come PDF".
+# Si lavora su una copia in una cartella temporanea del PC (il NAS e i nomi lunghi non danno problemi),
+# con un profilo del browser usa e getta: non tocca le schede aperte dall'utente.
+function Trova-Browser {
+  $candidati = @(
+    (Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'),
+    (Join-Path $env:ProgramFiles 'Microsoft\Edge\Application\msedge.exe'),
+    (Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.exe'),
+    (Join-Path ${env:ProgramFiles(x86)} 'Google\Chrome\Application\chrome.exe'),
+    (Join-Path $env:LOCALAPPDATA 'Google\Chrome\Application\chrome.exe')
+  )
+  foreach ($c in $candidati) { if ($c -and (Test-Path -LiteralPath $c)) { return $c } }
+  return $null
+}
+
+function Crea-Pdf([string]$htmlPath, [string]$pdfPath) {
+  $browser = Trova-Browser
+  if (-not $browser) { throw 'Edge o Chrome non trovati su questo PC: il PDF non si puo creare' }
+  $lavoro = Join-Path $env:TEMP ('ponte-rapportino-pdf-' + [guid]::NewGuid().ToString('N'))
+  [System.IO.Directory]::CreateDirectory($lavoro) | Out-Null
+  try {
+    $htmlTmp = Join-Path $lavoro 'rapportino.html'
+    $pdfTmp = Join-Path $lavoro 'rapportino.pdf'
+    $profilo = Join-Path $lavoro 'profilo'
+    [System.IO.File]::Copy($htmlPath, $htmlTmp, $true)
+    $url = ([System.Uri]$htmlTmp).AbsoluteUri
+    $argomenti = @('--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--no-pdf-header-footer',
+      "--user-data-dir=`"$profilo`"", "--print-to-pdf=`"$pdfTmp`"", "`"$url`"")
+    $p = Start-Process -FilePath $browser -ArgumentList $argomenti -WindowStyle Hidden -PassThru
+    if (-not $p.WaitForExit(90000)) {
+      try { $p.Kill() } catch { }
+      throw 'il PDF ci mette troppo: riprova'
+    }
+    if (-not (Test-Path -LiteralPath $pdfTmp) -or (Get-Item -LiteralPath $pdfTmp).Length -eq 0) {
+      throw 'il browser non ha creato il PDF'
+    }
+    [System.IO.File]::Copy($pdfTmp, $pdfPath, $true)
+  } finally {
+    Start-Sleep -Milliseconds 300
+    Remove-Item -LiteralPath $lavoro -Recurse -Force -ErrorAction SilentlyContinue
+  }
+}
+
 function Risolvi-Sotto([string]$baseDir, [string[]]$parti) {
   $basePieno = [System.IO.Path]::GetFullPath($baseDir).TrimEnd('\')
   $corrente = $basePieno
@@ -596,6 +639,28 @@ try {
           }
           Write-Host ("[" + (Get-Date -Format 'HH:mm:ss') + "] Salvato archivio: $perc/$nome") -ForegroundColor Green
           Invia-Json $res 200 @{ ok = $true }
+          continue
+        }
+
+        # PDF della pagina HTML gia salvata nell'archivio, con lo stesso nome (.pdf al posto di .html)
+        if ($metodo -eq 'POST' -and $percorsoUrl -eq '/archivio/pdf') {
+          $perc = $req.QueryString['percorso']
+          $nome = $req.QueryString['nome']
+          if (-not $perc -or -not (Test-NomeArchivioSicuro $nome) -or -not ($nome -match '\.html$')) {
+            Invia-Json $res 400 @{ errore = 'Parametri archivio non validi' }
+            continue
+          }
+          $partiDir = @($perc.Split('/') | Where-Object { $_ -ne '' })
+          $full = Risolvi-Sotto $cfg.archivioDir ($partiDir + @($nome))
+          if (-not (Test-Path -LiteralPath $full -PathType Leaf)) {
+            Invia-Json $res 404 @{ errore = 'pagina del rapportino non trovata nell''archivio' }
+            continue
+          }
+          $nomePdf = $nome -replace '\.html$', '.pdf'
+          $fullPdf = Risolvi-Sotto $cfg.archivioDir ($partiDir + @($nomePdf))
+          Crea-Pdf $full $fullPdf
+          Write-Host ("[" + (Get-Date -Format 'HH:mm:ss') + "] Creato PDF: $perc/$nomePdf") -ForegroundColor Green
+          Invia-Json $res 200 @{ ok = $true; nome = $nomePdf }
           continue
         }
       }

@@ -114,18 +114,12 @@ const CartellaArchivio = (() => {
     if (riletto !== testo) throw new Error('il file salvato non corrisponde: riprova');
   }
 
-  // File binario (il PDF): stessa cosa, controllando la grandezza del file riletto
-  async function salvaBytes(percorso, nomeFile, bytes) {
-    if (usaPonte) {
-      if (Number(PonteLocale.versione()) < 1.1) throw new Error('il Ponte PC è una versione vecchia: scarica quello nuovo dall\'area sviluppatore (sezione Ponte PC)');
-      return PonteLocale.archivioSalvaBytes(percorso, nomeFile, bytes);
-    }
-    const dir = await cartellaDi(percorso, true);
-    const fh = await dir.getFileHandle(nomeFile, { create: true });
-    const w = await fh.createWritable();
-    await w.write(bytes);
-    await w.close();
-    if ((await fh.getFile()).size !== bytes.length) throw new Error('il file salvato non corrisponde: riprova');
+  // PDF accanto alla pagina HTML già salvata (8.8): lo crea il Ponte PC con Edge, uguale alla stampa.
+  // Senza il Ponte (collegamento di Chrome) il browser non può creare un PDF fatto bene: si dice il perché.
+  async function creaPdf(percorso, nomeHtml) {
+    if (!usaPonte) throw new Error('il PDF si crea solo con il Ponte PC acceso');
+    if (Number(PonteLocale.versione()) < 1.1) throw new Error('il Ponte PC è una versione vecchia: scarica quello nuovo dall\'area sviluppatore (sezione Ponte PC)');
+    return PonteLocale.archivioPdf(percorso, nomeHtml);
   }
 
   async function esiste(percorso, nomeFile) {
@@ -139,5 +133,5 @@ const CartellaArchivio = (() => {
     }
   }
 
-  return { viaPonte, restore, confirmAccess, choose, useHandle, name, salva, salvaBytes, esiste };
+  return { viaPonte, restore, confirmAccess, choose, useHandle, name, salva, creaPdf, esiste };
 })();

@@ -107,14 +107,12 @@ const PonteLocale = (() => {
     });
   }
 
-  // File binario (il PDF del rapportino): serve il Ponte 1.1 o più nuovo, che accetta anche i .pdf
-  async function archivioSalvaBytes(percorso, nome, bytes) {
+  // PDF della pagina HTML già salvata nell'archivio (Ponte 1.1): lo stampa Edge sul PC, identico a "Stampa > Salva come PDF".
+  // Restituisce il nome del PDF. Può volerci qualche secondo.
+  async function archivioPdf(percorso, nome) {
     const p = Array.isArray(percorso) ? percorso.join('/') : String(percorso || '');
-    await req(`/archivio/salva?percorso=${encodeURIComponent(p)}&nome=${encodeURIComponent(nome)}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/octet-stream' },
-      body: bytes
-    });
+    const j = await (await req(`/archivio/pdf?percorso=${encodeURIComponent(p)}&nome=${encodeURIComponent(nome)}`, { method: 'POST' }, 120000)).json();
+    return j.nome;
   }
   // versione del Ponte acceso ('1.0' se è un Ponte vecchio che non la dice)
   const versione = () => String(ultimo?.versione || '1.0');
@@ -128,6 +126,6 @@ const PonteLocale = (() => {
   return {
     controlla, ultimoStato, attivo,
     excelLista, excelEsiste, excelLeggi, excelScrivi, excelHaBackupOggi, excelBackup,
-    archivioSalva, archivioSalvaBytes, archivioEsiste, versione
+    archivioSalva, archivioPdf, archivioEsiste, versione
   };
 })();
