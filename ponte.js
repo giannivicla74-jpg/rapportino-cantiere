@@ -107,6 +107,18 @@ const PonteLocale = (() => {
     });
   }
 
+  // File binario (il PDF del rapportino): serve il Ponte 1.1 o più nuovo, che accetta anche i .pdf
+  async function archivioSalvaBytes(percorso, nome, bytes) {
+    const p = Array.isArray(percorso) ? percorso.join('/') : String(percorso || '');
+    await req(`/archivio/salva?percorso=${encodeURIComponent(p)}&nome=${encodeURIComponent(nome)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: bytes
+    });
+  }
+  // versione del Ponte acceso ('1.0' se è un Ponte vecchio che non la dice)
+  const versione = () => String(ultimo?.versione || '1.0');
+
   async function archivioEsiste(percorso, nome) {
     const p = Array.isArray(percorso) ? percorso.join('/') : String(percorso || '');
     const j = await (await req(`/archivio/esiste?percorso=${encodeURIComponent(p)}&nome=${encodeURIComponent(nome)}`)).json();
@@ -116,6 +128,6 @@ const PonteLocale = (() => {
   return {
     controlla, ultimoStato, attivo,
     excelLista, excelEsiste, excelLeggi, excelScrivi, excelHaBackupOggi, excelBackup,
-    archivioSalva, archivioEsiste
+    archivioSalva, archivioSalvaBytes, archivioEsiste, versione
   };
 })();

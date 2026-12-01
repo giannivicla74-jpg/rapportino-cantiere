@@ -114,6 +114,20 @@ const CartellaArchivio = (() => {
     if (riletto !== testo) throw new Error('il file salvato non corrisponde: riprova');
   }
 
+  // File binario (il PDF): stessa cosa, controllando la grandezza del file riletto
+  async function salvaBytes(percorso, nomeFile, bytes) {
+    if (usaPonte) {
+      if (Number(PonteLocale.versione()) < 1.1) throw new Error('il Ponte PC è una versione vecchia: scarica quello nuovo dall\'area sviluppatore (sezione Ponte PC)');
+      return PonteLocale.archivioSalvaBytes(percorso, nomeFile, bytes);
+    }
+    const dir = await cartellaDi(percorso, true);
+    const fh = await dir.getFileHandle(nomeFile, { create: true });
+    const w = await fh.createWritable();
+    await w.write(bytes);
+    await w.close();
+    if ((await fh.getFile()).size !== bytes.length) throw new Error('il file salvato non corrisponde: riprova');
+  }
+
   async function esiste(percorso, nomeFile) {
     if (usaPonte) return PonteLocale.archivioEsiste(percorso, nomeFile);
     try {
@@ -125,5 +139,5 @@ const CartellaArchivio = (() => {
     }
   }
 
-  return { viaPonte, restore, confirmAccess, choose, useHandle, name, salva, esiste };
+  return { viaPonte, restore, confirmAccess, choose, useHandle, name, salva, salvaBytes, esiste };
 })();

@@ -1762,7 +1762,7 @@ function apriRapportino(r) {
   $('btnSalvaOre').hidden = conv;
   $('btnArchivia').hidden = !conv || mob;
   $('infoArchivioRapportino').innerHTML = !conv ? '' : r.archivioFile
-    ? `✓ In archivio: <b>${esc(r.archivioPercorso || '')}/${esc(r.archivioFile)}</b>`
+    ? `✓ In archivio: <b>${esc(r.archivioPercorso || '')}/${esc(r.archivioFile)}</b>${r.archivioPdf ? ' · anche in PDF' : ''}`
     : '<b>Non ancora nell\'archivio.</b>';
   $('infoFileExcel').innerHTML = !conv ? '' : r.fileExcel
     ? `Convalidato da ${esc(r.convalidatoDaNome || '')} il ${esc(dataOraIT(r.convalidatoIl))}.
@@ -2962,15 +2962,88 @@ async function paginaArchivio(r) {
 @media screen { #stampa { padding: 12px; } .stampa-pagina { margin-bottom: 24px; } }
 </style></head><body><div id="stampa" class="stampa">${corpo.split(`src="${LOGO_BASE}"`).join(`src="${logo}"`)}</div></body></html>`;
 }
-// Salva il rapportino nell'archivio e lo segna nel database. Restituisce il percorso; se non riesce lancia l'errore.
+// ---- PDF dell'archivio (8.8): la stessa pagina dell'archivio, "fotografata" pagina per pagina e messa su fogli A4.
+// Le due librerie (html2canvas e jsPDF, in libs/) si caricano solo qui, sul PC che archivia: i telefoni non le scaricano.
+const caricaScript = src => new Promise((ok, no) => {
+  if (document.querySelector(`script[src="${src}"]`)) return ok();
+  const s = document.createElement('script');
+  s.src = src; s.onload = ok; s.onerror = () => no(new Error(`libreria ${src} non caricata (serve internet)`));
+  document.head.appendChild(s);
+});
+async function creaPdfArchivio(html) {
+  await caricaScript('libs/jspdf.umd.min.js');
+  // la pagina si prepara fuori dallo schermo, larga come un foglio A4 (794 px a 96 dpi), con i suoi stili di stampa
+  const f = document.createElement('iframe');
+  f.style.cssText = 'position:fixed;left:-10000px;top:0;width:794px;height:1123px;border:0';
+  // contenuto e attesa preparati PRIMA di mettere la cornice nella pagina: altrimenti arriva subito il "caricato"
+  // della pagina vuota iniziale e si fotografa il nulla
+  const caricata = new Promise(ok => { f.onload = ok; });
+  f.srcdoc = html;
+  document.body.appendChild(f);
+  try {
+    await caricata;
+    const d = f.contentDocument;
+    if (!d.querySelector('.stampa-pagina')) throw new Error('pagina del rapportino non pronta');
+    // gli stili di stampa nascondono tutto ciò che non è #stampa, compresa la copia di lavoro che html2canvas
+    // mette nella pagina (una cornice con classe html2canvas-container): qui la si lascia visibile
+    const st = d.createElement('style');
+    st.textContent = 'html body > iframe.html2canvas-container:not(#nessuno) { display: block !important; }';
+    d.head.appendChild(st);
+    // html2canvas va caricato DENTRO la cornice: da fuori non riconosce gli elementi di un'altra pagina e fotografa il nulla
+    await new Promise((ok, no) => {
+      const s = d.createElement('script');
+      s.src = new URL('libs/html2canvas.min.js', location.href).href;
+      s.onload = ok; s.onerror = () => no(new Error('libreria html2canvas non caricata (serve internet)'));
+      d.head.appendChild(s);
+    });
+    await d.fonts?.ready;
+    await Promise.all([...d.images].map(img => img.complete ? null : new Promise(ok => { img.onload = img.onerror = ok; })));
+    d.getElementById('stampa').style.maxWidth = 'none';
+    const pdf = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
+    const W = 210, H = 297, M = 8; // margini di 8 mm
+    let prima = true;
+    for (const pagina of d.querySelectorAll('.stampa-pagina')) {
+      const tela = await f.contentWindow.html2canvas(pagina, { scale: 2, backgroundColor: '#ffffff', logging: false, windowWidth: 794 });
+      if (!tela.width || !tela.height) throw new Error('pagina vuota nella fotografia del PDF');
+      // larghezza del foglio meno i margini; se la pagina è più alta di un foglio continua sul foglio dopo
+      const mmPerPx = (W - 2 * M) / tela.width;
+      const pxPerFoglio = Math.floor((H - 2 * M) / mmPerPx);
+      for (let y = 0; y < tela.height; y += pxPerFoglio) {
+        const alto = Math.min(pxPerFoglio, tela.height - y);
+        const pezzo = document.createElement('canvas');
+        pezzo.width = tela.width; pezzo.height = alto;
+        pezzo.getContext('2d').drawImage(tela, 0, y, tela.width, alto, 0, 0, tela.width, alto);
+        if (!prima) pdf.addPage();
+        prima = false;
+        pdf.addImage(pezzo.toDataURL('image/jpeg', 0.85), 'JPEG', M, M, W - 2 * M, alto * mmPerPx);
+      }
+    }
+    return new Uint8Array(pdf.output('arraybuffer'));
+  } finally {
+    f.remove();
+  }
+}
+
+// Salva il rapportino nell'archivio (pagina HTML e, dalla 8.8, anche il PDF) e lo segna nel database.
+// Restituisce il percorso; se l'HTML non si salva lancia l'errore. Se solo il PDF non riesce, l'HTML resta valido e lo si dice.
 async function archiviaRapportino(r) {
   if (!await archivioAccessibile()) throw new Error('cartella dell\'archivio non collegata');
   const pos = posizioneArchivio(r);
-  await CartellaArchivio.salva(pos.percorso, pos.file, await paginaArchivio(r));
+  const html = await paginaArchivio(r);
+  await CartellaArchivio.salva(pos.percorso, pos.file, html);
   const campi = { archivioFile: pos.file, archivioPercorso: pos.testo, archivioCartella: CartellaArchivio.name(), archiviatoIl: serverTimestamp() };
+  let notaPdf = '';
+  try {
+    const filePdf = pos.file.replace(/\.html$/, '.pdf');
+    await CartellaArchivio.salvaBytes(pos.percorso, filePdf, await creaPdfArchivio(html));
+    campi.archivioPdf = filePdf;
+    notaPdf = ' (+ PDF)';
+  } catch (err) {
+    notaPdf = ` — PDF non creato: ${err.message}`;
+  }
   await updateDoc(doc(db, 'rapportini', r.id), campi);
   Object.assign(r, campi);
-  return `${CartellaArchivio.name()}/${pos.testo}/${pos.file}`;
+  return `${CartellaArchivio.name()}/${pos.testo}/${pos.file}${notaPdf}`;
 }
 $('btnArchivia').onclick = async () => {
   const r = stato.aperto?.dati;
@@ -2978,7 +3051,7 @@ $('btnArchivia').onclick = async () => {
   if (orariDaSalvare()) { avviso('Hai cambiato degli orari: prima premi "Riscrivi su Excel"', 'errore'); return; }
   try {
     const p = await archiviaRapportino(r);
-    $('infoArchivioRapportino').innerHTML = `✓ In archivio: <b>${esc(r.archivioPercorso)}/${esc(r.archivioFile)}</b>`;
+    $('infoArchivioRapportino').innerHTML = `✓ In archivio: <b>${esc(r.archivioPercorso)}/${esc(r.archivioFile)}</b>${r.archivioPdf ? ' · anche in PDF' : ''}`;
     avviso(`Salvato nell'archivio: ${p}`, 'ok');
   } catch (err) { avviso(`Non salvato nell'archivio: ${err.message}`, 'errore'); }
 };

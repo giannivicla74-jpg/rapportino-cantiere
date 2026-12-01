@@ -10,7 +10,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $PORTA = 47821
-$VERSIONE = '1.0'
+$VERSIONE = '1.1'
 $CARTELLA_SCRIPT = Split-Path -Parent $MyInvocation.MyCommand.Path
 $FILE_SCRIPT = Join-Path $CARTELLA_SCRIPT 'ponte.ps1'
 $FILE_CONFIG = Join-Path $CARTELLA_SCRIPT 'config.json'
@@ -279,7 +279,7 @@ function Test-NomeExcelSicuro([string]$nome, [bool]$permettiLock = $false) {
 function Test-NomeArchivioSicuro([string]$nome) {
   if ([string]::IsNullOrWhiteSpace($nome)) { return $false }
   if ($nome -match '[\\/:*?"<>|]' -or $nome.Contains('..')) { return $false }
-  return ($nome -match '\.html$')
+  return ($nome -match '\.(html|pdf)$')
 }
 
 function Risolvi-Sotto([string]$baseDir, [string[]]$parti) {
