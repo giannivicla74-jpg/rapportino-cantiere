@@ -1219,7 +1219,7 @@ function disegnaConvalidati() {
     // filtri del mese: ognuno tiene i suoi; si sommano (caposquadra E operaio E giorno E commessa)
     const f = filtriMese.get(mese) || {};
     const attivi = FILTRI_CONVALIDATI.some(([k]) => f[k]);
-    const passa = r => (!f.capo || r.caposquadraNome === f.capo) && (!f.operaio || operaiDelRapportino(r).includes(f.operaio))
+    const passa = r => (!f.capo || nomeCaposquadra(r.caposquadraNome) === f.capo) && (!f.operaio || operaiDelRapportino(r).includes(f.operaio))
       && (!f.giorno || r.data === f.giorno) && (!f.commessa || r.commessa === f.commessa);
     const settimane = settimaneTutte.map(([l, s]) => [l, { ...s, voci: s.voci.filter(passa) }]).filter(([, s]) => s.voci.length);
     const trovati = settimane.reduce((s, [, x]) => s + x.voci.length, 0);
@@ -1251,10 +1251,26 @@ function operaiDelRapportino(r) {
   const segnati = (r.operai || []).map(o => o.nome).filter(n => !tolti.includes(n));
   return [...segnati, ...(r.operaiAggiunti || []).filter(n => !segnati.includes(n))];
 }
+// Il caposquadra può essere scritto in due modi: "Amore Vincenzo" (nome del suo utente, quando invia dal telefono)
+// e "AMORE V." (riga del file Excel, quando compila l'ufficio). Per il filtro è la stessa persona: si usa il nome
+// del file Excel se c'è un operaio con lo stesso cognome e la stessa iniziale del nome (9.2). I rapportini non cambiano.
+const senzaAccenti = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+function nomeCaposquadra(nome) {
+  const n = String(nome || '').trim();
+  const operai = stato.elenchi.operai || [];
+  if (!n || operai.includes(n)) return n;
+  const p = senzaAccenti(n).split(' ');
+  if (p.length < 2) return n;
+  // cognome e nome in tutti e due gli ordini ("Amore Vincenzo" e "Vincenzo Amore"), anche con cognome di due parole
+  const chiavi = new Set([`${p.slice(0, -1).join(' ')} ${p.at(-1)[0]}.`, `${p.slice(1).join(' ')} ${p[0][0]}.`]);
+  const trovati = operai.filter(o => chiavi.has(senzaAccenti(o)));
+  return trovati.length === 1 ? trovati[0] : n;
+}
+
 function barraFiltri(mese, voci, f, attivi, trovati, totale, nMancanti) {
   const ordina = v => [...new Set(v.filter(Boolean))].sort((x, y) => x.localeCompare(y, 'it'));
   const valori = {
-    capo: ordina(voci.map(r => r.caposquadraNome)).map(v => [v, v]),
+    capo: ordina(voci.map(r => nomeCaposquadra(r.caposquadraNome))).map(v => [v, v]),
     operaio: ordina(voci.flatMap(operaiDelRapportino)).map(v => [v, v]),
     giorno: [...new Set(voci.map(r => r.data).filter(Boolean))].sort().map(d => [d, giornoBreve(d)]),
     commessa: ordina(voci.map(r => r.commessa)).map(v => [v, v])
