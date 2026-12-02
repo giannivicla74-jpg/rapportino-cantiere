@@ -1144,10 +1144,12 @@ function voceRapportino(r) {
 }
 
 function disegnaArrivati() {
-  const n = stato.arrivati.length;
+  // le assenze segnate dall'ufficio non sono rapportini da convalidare: non stanno qui (9.0)
+  const lista = stato.arrivati.filter(r => !r.assenza);
+  const n = lista.length;
   $('contaArrivati').textContent = n;
   $('contaArrivati').classList.toggle('zero', n === 0);
-  $('listaArrivati').innerHTML = n ? stato.arrivati.map(voceRapportino).join('') : '<div class="nessuno">Nessun rapportino da convalidare</div>';
+  $('listaArrivati').innerHTML = n ? lista.map(voceRapportino).join('') : '<div class="nessuno">Nessun rapportino da convalidare</div>';
   // i rapportini mancanti dei Convalidati contano anche gli arrivati
   if (!$('vistaConvalidati').hidden && convalidati.length) disegnaConvalidati();
 }
@@ -1191,12 +1193,14 @@ const ggmm = d => d.toISOString().slice(8, 10) + '/' + d.toISOString().slice(5, 
 function disegnaConvalidati() {
   const box = $('listaConvalidati');
   const anno = $('annoConvalidati').value;
-  $('totaleConvalidati').textContent = convalidati.length ? `${convalidati.length} rapportini nel ${anno}` : '';
-  if (!convalidati.length) { box.innerHTML = `<div class="nessuno">Nessun rapportino convalidato nel ${esc(anno)}</div>`; return; }
+  // le assenze non sono rapportini di cantiere: si vedono nell'elenco "Assenze segnate" dei mancanti (9.0)
+  const elencoConv = convalidati.filter(r => !r.assenza);
+  $('totaleConvalidati').textContent = elencoConv.length ? `${elencoConv.length} rapportini nel ${anno}` : '';
+  if (!elencoConv.length) { box.innerHTML = `<div class="nessuno">Nessun rapportino convalidato nel ${esc(anno)}</div>`; return; }
 
   // raggruppa: mese -> settimana (chiave = lunedì) -> rapportini
   const perMese = new Map();
-  for (const r of convalidati) {
+  for (const r of elencoConv) {
     const mese = String(r.data || '').slice(0, 7);
     if (!perMese.has(mese)) perMese.set(mese, new Map());
     const s = settimanaDi(r.data);
@@ -1307,6 +1311,18 @@ $('listaConvalidati').addEventListener('click', e => {
   }
   const mot = e.target.closest('[data-motivo]');
   if (mot) { indicaMotivo(mot.dataset.motivo, mot.dataset.nome); return; }
+  // assenze segnate: riscrivi in Excel o togli
+  const ass = e.target.closest('[data-ass-riscrivi], [data-ass-togli]');
+  if (ass) {
+    const id = ass.dataset.assRiscrivi || ass.dataset.assTogli;
+    const r = [...convalidati, ...stato.arrivati].find(x => x.id === id);
+    if (!r) return;
+    if (ass.dataset.assRiscrivi) {
+      ass.disabled = true;
+      scriviAssenzaExcel(r).finally(() => { ass.disabled = false; });
+    } else togliAssenza(r);
+    return;
+  }
   const v = e.target.closest('.voce');
   if (v) apriRapportino(convalidati.find(r => r.id === v.dataset.id));
 });
@@ -1367,7 +1383,7 @@ function mancantiDelMese(mese) {
 function pannelloMancanti(mese, elenco) {
   if (!mancantiAperti.has(mese)) return '';
   if (!stato.elenchi.operai?.length) return '<div class="mancanti"><div class="nessuno">L\'elenco degli operai non è ancora arrivato.</div></div>';
-  if (!elenco.length) return '<div class="mancanti"><div class="ok-box">Nessun rapportino mancante in questo mese ✓</div></div>';
+  if (!elenco.length) return `<div class="mancanti"><div class="ok-box">Nessun rapportino mancante in questo mese ✓</div>${elencoAssenze(mese)}</div>`;
   return `<div class="mancanti">
     <p class="aiuto">Giorni lavorativi fino a ieri: operai dell'elenco che non sono in nessun rapportino (arrivato o convalidato) e senza un motivo indicato. Clic sul giorno per vedere i rapportini di quel giorno.</p>
     ${elenco.map(x => {
@@ -1383,6 +1399,7 @@ function pannelloMancanti(mese, elenco) {
         ${x.rapportini ? righe : `<details class="manc-tutti" data-giorno="${x.data}" ${giorniManc.has(x.data) ? 'open' : ''}><summary>Mostra gli operai</summary>${righe}</details>`}
       </div>`;
     }).join('')}
+    ${elencoAssenze(mese)}
   </div>`;
 }
 
@@ -1454,8 +1471,10 @@ async function indicaMotivo(data, nome) {
   }
 }
 
-// L'assenza diventa un rapportino dell'ufficio (le regole del database non cambiano: lo crea il responsabile come
-// quando compila al posto del caposquadra) e passa subito dalla convalida normale: Excel, archivio, telefono, Ponte PC.
+// L'assenza (9.0, scelta di Gianni): scrive SOLO in Excel, senza aprire nessun rapportino, senza archivio e senza PDF.
+// Nel database resta un appunto (un documento "rapportini" con assenza: true, così le regole non cambiano) che serve
+// a ricordare che l'operaio è giustificato; non compare tra Arrivati e Convalidati, ma nell'elenco "Assenze segnate".
+// Se in quel momento Excel non è raggiungibile (telefono, cartella non collegata) resta "da scrivere" e la si scrive dopo.
 async function salvaAssenza(nome, data, voce, ore) {
   const vuote = () => Object.fromEntries(VOCI_ORE_EXCEL.map(([k]) => [k, '']));
   const blocco = {
@@ -1477,10 +1496,135 @@ async function salvaAssenza(nome, data, voce, ore) {
     inviatoIl: serverTimestamp(),
     versioneApp: self.APP_VERSION
   };
-  try { await setDoc(ref, dati); }
-  catch (err) { await finestra('Assenza non salvata', `<p>${esc(messaggioErrore(err))}</p>`); return; }
-  apriRapportino({ ...dati, id: ref.id, inviatoIl: new Date() });
-  $('btnConvalida').click(); // stessa convalida dei rapportini: su Excel subito, oppure dopo dal PC
+  const conv = { stato: 'convalidato', convalidatoIl: serverTimestamp(), convalidatoDaUid: stato.utente.uid, convalidatoDaNome: stato.utente.nome, daScrivereExcel: true };
+  try {
+    await setDoc(ref, dati);  // le regole vogliono la creazione come "arrivato"…
+    await updateDoc(ref, conv); // …e subito dopo diventa un'assenza convalidata, in attesa di Excel
+  } catch (err) { await finestra('Assenza non salvata', `<p>${esc(messaggioErrore(err))}</p>`); return; }
+  await scriviAssenzaExcel({ ...dati, ...conv, id: ref.id }, true);
+}
+
+// Testo breve dell'assenza: "ASTUCCIA G. · 02/11/2026 · MALATTIA 8 ore"
+function oreAssenza(r) {
+  const ore = Object.entries(r.blocchi?.[0]?.ore?.t1 || {}).filter(([, v]) => num(v) > 0);
+  return ore.map(([k, v]) => `${fmtOre(num(v))} ore${ore.length > 1 ? ` in ${etichettaColonna(k)}` : ''}`).join(', ');
+}
+function testoAssenza(r) {
+  const ore = oreAssenza(r);
+  return `${operaiDelRapportino(r)[0] || ''} · ${dataIT(r.data)} · ${r.commessa}${ore ? ' ' + ore : ''}`;
+}
+
+// La cartella Excel è pronta su questo PC? (sul telefono mai: lì si scrive dopo dal PC)
+async function cartellaExcelPronta() {
+  if (dispositivoMobile()) return false;
+  if (stato.handleFintoExcel) return !!stato.cartellaPronta;
+  const s = await CartellaExcel.restore(true);
+  aggiornaBarraPonte();
+  if (s === 'pronta' || (s === 'da-confermare' && await CartellaExcel.confirmAccess().catch(() => false))) { cartellaPronta(); return true; }
+  mostraAvvisoCartella(s);
+  return false;
+}
+
+// Scrive in Excel la riga dell'assenza (voce in C, ore nelle colonne scelte). nuova = appena segnata:
+// se la riga in Excel è già piena e si annulla, l'assenza appena creata si toglie (niente cambia da nessuna parte).
+async function scriviAssenzaExcel(r, nuova = false) {
+  const testo = testoAssenza(r);
+  if (!await cartellaExcelPronta()) {
+    avviso(`${testo}: segnata. In Excel la scrivi dal PC dell'ufficio ("Scrivi tutti su Excel" o "Riscrivi in Excel")`, 'ok');
+    return false;
+  }
+  const nome = operaiDelRapportino(r)[0];
+  try {
+    const { records, errori } = calcolaRecordDi(r, r.blocchi, [nome]);
+    if (errori.length) throw new Error(errori.join('; '));
+    const [anno, mese, giorno] = String(r.data).split('-').map(Number);
+    const fileName = await fileDelMese(anno, mese);
+    if (!fileName) return false;
+    if (await CartellaExcel.isOpenInExcel(fileName)) throw new Error(`il file ${fileName} è aperto in Excel: chiudilo e riprova`);
+    const bytes = await CartellaExcel.readBytes(fileName);
+    const indice = new Map((await ExcelXlsm.readWorkers(bytes)).map(w => [w.name.trim().toUpperCase(), w.index]));
+    if (!indice.has(nome.trim().toUpperCase())) throw new Error(`${nome} non è nel file ${fileName}`);
+    const daScrivere = records.map(x => ({ ...x, workerIndex: indice.get(x.workerName.trim().toUpperCase()) }));
+    const conflitti = await ExcelXlsm.findConflicts(bytes, giorno, daScrivere);
+    if (conflitti.length) {
+      const c = conflitti[0];
+      const ok = await finestra('Dati già presenti in Excel', `
+        <p>In <b>${esc(fileName)}</b>, giorno ${giorno}, la riga di <b>${esc(nome)}</b> contiene già:</p>
+        <p class="ok-box">${esc(etichettaTurno(c.existing))}</p>
+        <p>Al suo posto andrebbe: <b>${esc(etichettaTurno(c.nuovo))}</b></p>`,
+        [{ testo: nuova ? 'Annulla (non segnare l\'assenza)' : 'Annulla', valore: false }, { testo: 'Sovrascrivi', valore: true, primario: true }]);
+      if (!ok) {
+        if (nuova) { await deleteDoc(doc(db, 'rapportini', r.id)).catch(() => {}); avviso('Assenza non segnata: Excel non è stato toccato'); }
+        else avviso('Excel non è stato toccato');
+        return false;
+      }
+    }
+    if (!await CartellaExcel.hasBackupToday(fileName)) {
+      try { await CartellaExcel.datedBackup(fileName, bytes); }
+      catch (e) { throw new Error(`copia di sicurezza non riuscita (${e.message}): Excel non è stato modificato`); }
+    }
+    const risultato = await ExcelXlsm.writePresenze(bytes, giorno, daScrivere);
+    await CartellaExcel.writeBytes(fileName, risultato.bytes);
+    const righe = daScrivere.map(x => `${x.workerName}|${x.turno}|${2 + (giorno - 1) * 69 + (x.workerIndex - 1) * 2 + (x.turno - 1)}`);
+    await updateDoc(doc(db, 'rapportini', r.id), {
+      daScrivereExcel: false, fileExcel: fileName, cartellaExcel: CartellaExcel.name(), giornoExcel: giorno, righeExcel: righe,
+      scrittoExcelIl: serverTimestamp(), scrittoExcelDaNome: stato.utente.nome
+    });
+    avviso(`✓ ${testo}: scritto in Excel (${fileName}, riga ${righe[0].split('|')[2]})`, 'ok');
+    return true;
+  } catch (err) {
+    const msg = /NoModificationAllowed|InvalidState|being used|in uso/i.test(`${err.name} ${err.message}`)
+      ? 'il file è in uso (forse aperto in Excel): chiudilo e riprova' : messaggioErrore(err);
+    await finestra('Scrittura in Excel non riuscita', `<p>${esc(testo)}</p><p>${esc(msg)}</p>
+      <p>L'assenza resta segnata: la scrivi dopo con "Riscrivi in Excel" nell'elenco "Assenze segnate".</p>`);
+    return false;
+  }
+}
+
+// Togli un'assenza segnata per sbaglio: dall'app e, se si vuole, anche dalla riga di Excel (solo se è ancora quella)
+async function togliAssenza(r) {
+  const testo = testoAssenza(r);
+  const bottoni = [{ testo: 'Annulla', valore: false }, { testo: 'Togli solo dall\'app', valore: 'app', pericolo: !r.fileExcel }];
+  if (r.fileExcel) bottoni.push({ testo: 'Togli anche da Excel', valore: 'excel', pericolo: true });
+  const scelta = await finestra('Togliere l\'assenza?', `<p><b>${esc(testo)}</b></p>
+    ${r.fileExcel ? `<p>È scritta in Excel nel file <b>${esc(r.fileExcel)}</b> (cartella ${esc(r.cartellaExcel || '')}). Puoi togliere anche la riga da Excel: l'app la svuota solo se contiene ancora questa assenza.</p>` : ''}
+    <p>L'operaio tornerà tra i rapportini mancanti di quel giorno.</p>`, bottoni);
+  if (!scelta) return;
+  if (scelta === 'excel') {
+    if (!await cartellaExcelPronta()) { avviso('Collega prima la cartella dei file Excel (o il Ponte PC)', 'errore'); return; }
+    try {
+      const nome = operaiDelRapportino(r)[0];
+      const { records } = calcolaRecordDi(r, r.blocchi, [nome]);
+      const [, , giorno] = String(r.data).split('-').map(Number);
+      const fileName = r.fileExcel;
+      if (await CartellaExcel.isOpenInExcel(fileName)) throw new Error(`il file ${fileName} è aperto in Excel: chiudilo e riprova`);
+      const bytes = await CartellaExcel.readBytes(fileName);
+      const indice = new Map((await ExcelXlsm.readWorkers(bytes)).map(w => [w.name.trim().toUpperCase(), w.index]));
+      const recs = records.map(x => ({ ...x, workerIndex: indice.get(x.workerName.trim().toUpperCase()) }));
+      // nessun "conflitto" = la riga contiene ancora proprio questa assenza (o è già vuota): allora si può svuotare
+      if ((await ExcelXlsm.findConflicts(bytes, giorno, recs)).length) throw new Error('in Excel quella riga è stata cambiata: controllala a mano, non la tocco');
+      const vuoti = recs.map(x => ({ ...x, cantiere: '', commessa: '', ...Object.fromEntries(VOCI_ORE_EXCEL.map(([k]) => [k, 0])) }));
+      if (!await CartellaExcel.hasBackupToday(fileName)) await CartellaExcel.datedBackup(fileName, bytes);
+      await CartellaExcel.writeBytes(fileName, (await ExcelXlsm.writePresenze(bytes, giorno, vuoti)).bytes);
+    } catch (err) { await finestra('Riga di Excel non svuotata', `<p>${esc(messaggioErrore(err))}</p><p>L'assenza non è stata tolta.</p>`); return; }
+  }
+  try { await deleteDoc(doc(db, 'rapportini', r.id)); avviso(`Assenza tolta: ${testo}`, 'ok'); }
+  catch (err) { avviso(messaggioErrore(err), 'errore'); }
+}
+
+// Elenco "Assenze segnate" del mese, in fondo al riquadro dei rapportini mancanti
+function elencoAssenze(mese) {
+  const assenze = [...convalidati, ...stato.arrivati].filter(r => r.assenza && String(r.data).startsWith(mese))
+    .sort((a, b) => a.data.localeCompare(b.data) || testoAssenza(a).localeCompare(testoAssenza(b)));
+  if (!assenze.length) return '';
+  return `<div class="manc-assenze"><div class="manc-titolo"><b>Assenze segnate (${assenze.length})</b></div>
+    ${assenze.map(r => `<div class="manc-operaio">
+      <span><b>${esc(giornoBreve(r.data))}</b> · ${esc(operaiDelRapportino(r)[0] || '')} · <span class="etichetta-assenza">${esc(r.commessa)}</span> ${esc(oreAssenza(r))}</span>
+      <span class="tenue">${r.fileExcel && !r.daScrivereExcel ? `✓ in Excel (${esc(r.cartellaExcel || '')})` : '⏳ da scrivere in Excel'}</span>
+      <button type="button" class="btn piccolo" data-ass-riscrivi="${esc(r.id)}">${r.fileExcel && !r.daScrivereExcel ? 'Riscrivi in Excel' : 'Scrivi in Excel'}</button>
+      <button type="button" class="btn piccolo pericolo" data-ass-togli="${esc(r.id)}">Togli</button>
+    </div>`).join('')}
+  </div>`;
 }
 
 // Operaio dimenticato dal caposquadra: si apre il rapportino della squadra con l'operaio già aggiunto nella pagina 2
@@ -2734,7 +2878,7 @@ async function scriviTuttiSuExcel() {
         });
 
         const finale = { ...r, blocchi, fileExcel: fileName, cartellaExcel: CartellaExcel.name(), giornoExcel: giorno };
-        const notaArch = await archiviaRapportino(finale).then(
+        const notaArch = r.assenza ? '' : await archiviaRapportino(finale).then(
           () => ' · archiviato',
           () => ' · ⚠ non archiviato (collega l\'archivio)');
         okCount++;

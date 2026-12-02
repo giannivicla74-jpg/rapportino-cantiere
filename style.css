@@ -583,6 +583,9 @@ button.o-p { cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .manc-giorno summary { cursor: pointer; color: var(--primario); font-weight: 600; padding-left: 10px; }
 .manc-rapp { display: flex; align-items: center; gap: 10px; justify-content: space-between; padding: 6px 0; border-bottom: 1px dashed var(--bordo); }
 .manc-rapp .btn { white-space: nowrap; flex-shrink: 0; }
+.manc-assenze { border-top: 2px solid var(--bordo); padding-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.manc-assenze .manc-operaio .tenue { font-size: .82rem; margin-left: auto; }
+.manc-assenze .manc-operaio .btn { margin-left: 0; }
 .mt-ore { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; }
 .mt-ore input.ore { width: 110px; }
 .etichetta-assenza { display: inline-block; font-size: .75rem; font-weight: 800; padding: 1px 8px; border-radius: 10px; background: #fde7c8; color: #8a4b00; margin-right: 4px; }
