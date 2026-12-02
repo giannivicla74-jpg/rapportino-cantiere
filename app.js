@@ -2539,8 +2539,29 @@ function mostraAvvisoCartella(s) {
 function cartellaPronta() {
   stato.cartellaPronta = true;
   $('avvisoCartella').hidden = true;
-  $('infoCartella').textContent = `Cartella collegata: ${CartellaExcel.name()}${CartellaExcel.viaPonte() ? ' (tramite Ponte PC)' : ''}`;
+  mostraCartellaCollegata('infoCartella', 'Cartella collegata', 'excel', CartellaExcel.name(), CartellaExcel.viaPonte(),
+    () => CartellaExcel.listExcelFiles());
   aggiornaInfoScrittura();
+}
+
+// Dove si trova la cartella collegata (9.3). Con il Ponte PC 1.2 si vede il percorso completo (es. \\NAS\Ufficio\PRESENZE);
+// con il collegamento di Chrome no: Chrome, per sicurezza, dice solo il nome. Allora si mostrano i file che contiene.
+const percorsoPonte = tipo => (typeof PonteLocale !== 'undefined' && PonteLocale.ultimoStato()?.[`${tipo}Percorso`]) || '';
+async function mostraCartellaCollegata(idInfo, titolo, tipo, nome, viaPonte, elencoFile) {
+  const el = $(idInfo);
+  if (!el) return;
+  if (viaPonte) {
+    const percorso = percorsoPonte(tipo);
+    el.innerHTML = `${titolo} (tramite Ponte PC): <b class="percorso-cartella">${esc(percorso || nome)}</b>${percorso ? ''
+      : '<br><span class="aiuto">Per vedere il percorso completo aggiorna il Ponte PC alla versione 1.2 (sezione Ponte PC → Scarica).</span>'}`;
+    return;
+  }
+  el.innerHTML = `${titolo}: <b class="percorso-cartella">${esc(nome)}</b>
+    <br><span class="aiuto">Chrome non mostra il percorso completo della cartella (lo fa per sicurezza, con tutti i siti): per vederlo usa il Ponte PC.</span>`;
+  try {
+    const file = (await elencoFile()).slice().sort();
+    if (el.isConnected) el.innerHTML += `<br><span class="aiuto">Contiene: ${file.length ? esc(file.slice(0, 8).join(', ')) + (file.length > 8 ? ` e altri ${file.length - 8}` : '') : 'nessun file'}</span>`;
+  } catch (_) { /* senza permesso di lettura in questo momento: si vede solo il nome */ }
 }
 
 // Sotto "Convalida": dove scriverà l'app (nome della cartella e file Excel che contiene, per riconoscerla)
@@ -2936,7 +2957,8 @@ function mostraAvvisoArchivio(s) {
 function archivioPronto() {
   stato.archivioPronto = true;
   $('avvisoArchivio').hidden = true;
-  $('infoArchivio').textContent = `Cartella dell'archivio: ${CartellaArchivio.name()}${CartellaArchivio.viaPonte() ? ' (tramite Ponte PC)' : ''}`;
+  mostraCartellaCollegata('infoArchivio', 'Cartella dell\'archivio', 'archivio', CartellaArchivio.name(), CartellaArchivio.viaPonte(),
+    () => CartellaArchivio.elenco());
 }
 async function scegliArchivio() {
   try {
@@ -2982,8 +3004,9 @@ function aggiornaBarraPonte() {
     return;
   }
   const parti = [];
-  if (p.excelPronta) parti.push(`Excel: ${p.excelNome}`);
-  if (p.archivioPronta) parti.push(`Archivio: ${p.archivioNome}`);
+  // percorso completo se il Ponte è 1.2 o più nuovo, altrimenti solo il nome della cartella
+  if (p.excelPronta) parti.push(`Excel: ${p.excelPercorso || p.excelNome}`);
+  if (p.archivioPronta) parti.push(`Archivio: ${p.archivioPercorso || p.archivioNome}`);
   const testo = parti.length
     ? `✓ Ponte PC attivo · ${parti.join(' · ')}`
     : '✓ Ponte PC attivo, ma nessuna cartella impostata: lancia Scegli_Cartelle_Ponte.bat';

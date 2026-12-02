@@ -122,6 +122,14 @@ const CartellaArchivio = (() => {
     return PonteLocale.archivioPdf(percorso, nomeHtml);
   }
 
+  // Nomi di ciò che c'è nella cartella dell'archivio (le cartelle degli anni): serve solo a riconoscerla (9.3)
+  async function elenco() {
+    const dir = requireDir();
+    const nomi = [];
+    for await (const [n] of dir.entries()) nomi.push(n);
+    return nomi;
+  }
+
   async function esiste(percorso, nomeFile) {
     if (usaPonte) return PonteLocale.archivioEsiste(percorso, nomeFile);
     try {
@@ -133,5 +141,5 @@ const CartellaArchivio = (() => {
     }
   }
 
-  return { viaPonte, restore, confirmAccess, choose, useHandle, name, salva, creaPdf, esiste };
+  return { viaPonte, restore, confirmAccess, choose, useHandle, name, salva, creaPdf, esiste, elenco };
 })();

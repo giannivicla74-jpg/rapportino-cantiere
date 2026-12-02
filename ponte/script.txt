@@ -10,7 +10,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $PORTA = 47821
-$VERSIONE = '1.1'
+$VERSIONE = '1.2'
 $CARTELLA_SCRIPT = Split-Path -Parent $MyInvocation.MyCommand.Path
 $FILE_SCRIPT = Join-Path $CARTELLA_SCRIPT 'ponte.ps1'
 $FILE_CONFIG = Join-Path $CARTELLA_SCRIPT 'config.json'
@@ -455,6 +455,9 @@ try {
           excelNome      = if ($excelOk) { Nome-Cartella $cfg.excelDir } else { '' }
           archivioPronta = $archOk
           archivioNome   = if ($archOk) { Nome-Cartella $cfg.archivioDir } else { '' }
+          # percorso completo (Ponte 1.2): lo vede solo l'app aperta su questo PC
+          excelPercorso    = if ($excelOk) { [string]$cfg.excelDir } else { '' }
+          archivioPercorso = if ($archOk) { [string]$cfg.archivioDir } else { '' }
         }
         continue
       }

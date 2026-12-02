@@ -738,3 +738,5 @@ button.o-p { cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .guida-utente summary { cursor: pointer; font-weight: 600; color: var(--primario); }
 .passi { padding-left: 22px; line-height: 1.5; }
 .passi li { margin: 4px 0; }
+/* percorso della cartella collegata (9.3) */
+.percorso-cartella { overflow-wrap: anywhere; }
