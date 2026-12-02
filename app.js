@@ -1361,7 +1361,8 @@ function giornoLungo(d) {
 
 // Giorni lavorativi del mese fino a ieri (niente sabato, domenica e festivi), dal primo giorno che ha rapportini nel database
 function mancantiDelMese(mese) {
-  const operai = stato.elenchi.operai || [];
+  // le righe "SCORTA 1", "SCORTA 2"… del file Excel sono posti di riserva per i nuovi assunti, non operai (9.1)
+  const operai = (stato.elenchi.operai || []).filter(n => !/^\s*SCORTA\b/i.test(n));
   if (!operai.length) return [];
   const tutti = [...convalidati, ...stato.arrivati];
   const primo = tutti.reduce((min, r) => (r.data && (!min || r.data < min) ? r.data : min), '');
