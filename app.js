@@ -1315,8 +1315,12 @@ $('listaConvalidati').addEventListener('click', e => {
     const mese = manc.closest('.filtri-mese').dataset.mese;
     if (mancantiAperti.has(mese)) mancantiAperti.delete(mese); else mancantiAperti.add(mese);
     disegnaConvalidati();
+    // all'apertura si legge anche il file Excel del mese, una volta (poi "Ricontrolla con Excel")
+    if (mancantiAperti.has(mese) && !excelDelMese.has(mese)) leggiExcelDelMese(mese, true);
     return;
   }
+  const ric = e.target.closest('[data-ricontrolla-excel]');
+  if (ric) { leggiExcelDelMese(ric.dataset.ricontrollaExcel, true); return; }
   const vai = e.target.closest('[data-vai-giorno]');
   if (vai) {
     // clic sul giorno dei mancanti: filtro Giorno su quel giorno, per vedere quali squadre hanno mandato il rapportino
@@ -1391,18 +1395,86 @@ function mancantiDelMese(mese) {
     if (!primo || data < primo || data > ieri || giornoSpeciale(data)) continue;
     const delGiorno = tutti.filter(r => r.data === data);
     const presenti = new Set(delGiorno.flatMap(operaiDelRapportino).map(n => n.trim().toUpperCase()));
-    const nomi = operai.filter(n => !presenti.has(n.trim().toUpperCase()));
-    if (nomi.length) esito.push({ data, nomi, rapportini: delGiorno.length });
+    const senzaRapportino = operai.filter(n => !presenti.has(n.trim().toUpperCase()));
+    // (9.4) chi ha la riga di quel giorno già compilata in Excel (anche scritta a mano) non è mancante
+    const inExcel = excelDelMese.get(mese)?.righe;
+    const excel = inExcel ? senzaRapportino.filter(n => inExcel.has(`${data}|${n.trim().toUpperCase()}`))
+      .map(nome => ({ nome, ...inExcel.get(`${data}|${nome.trim().toUpperCase()}`) })) : [];
+    const nomi = senzaRapportino.filter(n => !excel.some(x => x.nome === n));
+    if (nomi.length || excel.length) esito.push({ data, nomi, excel, rapportini: delGiorno.length });
   }
   return esito;
 }
 
-function pannelloMancanti(mese, elenco) {
+// ---- dati già scritti nel file Excel del mese (9.4): si leggono una volta quando si aprono i "Rapportini mancanti"
+// su un PC con il file collegato (Ponte o Chrome); sul telefono non si può. "Ricontrolla con Excel" li rilegge.
+const excelDelMese = new Map(); // mese -> { stato: 'lettura'|'ok'|'no', righe: Map("AAAA-MM-GG|NOME" -> { commessa, ore }), file, motivo }
+async function trovaFileDelMese(anno, mese) {
+  const files = await CartellaExcel.listExcelFiles();
+  const master = CartellaExcel.masterName(files);
+  return files.find(f => f !== master && /presenze/i.test(f) && f.includes(String(anno)) &&
+    (() => { const p = ExcelXlsm.parseMonthAndYear(f); return p.month === mese && p.year === anno; })()) || '';
+}
+async function leggiExcelDelMese(mese, chiedi = false) {
+  if (excelDelMese.get(mese)?.stato === 'lettura') return;
+  excelDelMese.set(mese, { stato: 'lettura' });
+  disegnaConvalidati();
+  let esito;
+  try {
+    let pronta = false;
+    if (dispositivoMobile()) throw new Error('sul telefono il file Excel non si può leggere');
+    if (stato.handleFintoExcel) pronta = !!stato.cartellaPronta;
+    else {
+      const s = await CartellaExcel.restore(true);
+      aggiornaBarraPonte();
+      pronta = s === 'pronta' || (chiedi && s === 'da-confermare' && await CartellaExcel.confirmAccess().catch(() => false));
+      if (pronta) cartellaPronta();
+    }
+    if (!pronta) throw new Error('cartella dei file Excel non collegata su questo PC');
+    const [a, m] = mese.split('-').map(Number);
+    const file = await trovaFileDelMese(a, m);
+    if (!file) throw new Error(`nella cartella collegata non c'è il file presenze di ${MESI[m - 1]} ${a}`);
+    const { workers, righe } = await ExcelXlsm.readRigheCompilate(await CartellaExcel.readBytes(file));
+    const nomeDi = new Map(workers.map(w => [w.index, w.name.trim().toUpperCase()]));
+    const mappa = new Map();
+    for (const r of righe) {
+      const nome = nomeDi.get(r.index);
+      if (nome) mappa.set(`${mese}-${String(r.giorno).padStart(2, '0')}|${nome}`, { commessa: r.commessa, ore: r.ore });
+    }
+    esito = { stato: 'ok', righe: mappa, file, cartella: CartellaExcel.name() };
+  } catch (err) {
+    esito = { stato: 'no', motivo: err.message };
+  }
+  excelDelMese.set(mese, esito);
+  disegnaConvalidati();
+}
+const oreExcelTesto = ore => Object.entries(ore || {}).map(([k, v]) => `${(VOCI_ORE_EXCEL.find(([c]) => c === k) || [k, k])[1]} ${fmtOre(v)}`).join(', ');
+
+// Riga in cima ai mancanti: se il file Excel del mese è stato letto (9.4)
+function statoExcelMancanti(mese) {
+  const x = excelDelMese.get(mese);
+  const tasto = `<button type="button" class="btn piccolo" data-ricontrolla-excel="${mese}">${x?.stato === 'ok' ? 'Ricontrolla con Excel' : 'Controlla con Excel'}</button>`;
+  if (x?.stato === 'lettura') return '<div class="manc-excel"><span>⏳ Leggo il file Excel del mese…</span></div>';
+  if (x?.stato === 'ok') return `<div class="manc-excel"><span>✓ Controllati anche i dati scritti in Excel: <b>${esc(x.file)}</b>${x.cartella ? ` (cartella ${esc(x.cartella)})` : ''}</span>${tasto}</div>`;
+  return `<div class="manc-excel attenzione"><span>⚠ Excel non letto${x?.motivo ? ` (${esc(x.motivo)})` : ''}: i dati scritti a mano in Excel non sono considerati.</span>${tasto}</div>`;
+}
+// In fondo ai mancanti: chi non ha rapportino ma ha la riga già compilata in Excel (es. scritta a mano)
+function elencoGiaInExcel(elenco) {
+  const tutti = elenco.flatMap(x => (x.excel || []).map(e => ({ ...e, data: x.data })));
+  if (!tutti.length) return '';
+  return `<details class="manc-assenze"><summary><b>Già scritti in Excel (non dall'app): ${tutti.length}</b></summary>
+    ${tutti.map(e => `<div class="manc-operaio"><span><b>${esc(giornoBreve(e.data))}</b> · ${esc(e.nome)} · ${esc(e.commessa || '(senza commessa)')} ${esc(oreExcelTesto(e.ore))}</span></div>`).join('')}
+  </details>`;
+}
+
+function pannelloMancanti(mese, tuttiGiorni) {
   if (!mancantiAperti.has(mese)) return '';
   if (!stato.elenchi.operai?.length) return '<div class="mancanti"><div class="nessuno">L\'elenco degli operai non è ancora arrivato.</div></div>';
-  if (!elenco.length) return `<div class="mancanti"><div class="ok-box">Nessun rapportino mancante in questo mese ✓</div>${elencoAssenze(mese)}</div>`;
+  const elenco = tuttiGiorni.filter(x => x.nomi.length);
+  if (!elenco.length) return `<div class="mancanti">${statoExcelMancanti(mese)}<div class="ok-box">Nessun rapportino mancante in questo mese ✓</div>${elencoAssenze(mese)}${elencoGiaInExcel(tuttiGiorni)}</div>`;
   return `<div class="mancanti">
-    <p class="aiuto">Giorni lavorativi fino a ieri: operai dell'elenco che non sono in nessun rapportino (arrivato o convalidato) e senza un motivo indicato. Clic sul giorno per vedere i rapportini di quel giorno.</p>
+    ${statoExcelMancanti(mese)}
+    <p class="aiuto">Giorni lavorativi fino a ieri: operai dell'elenco che non sono in nessun rapportino (arrivato o convalidato), senza un motivo indicato e senza niente scritto in Excel. Clic sul giorno per vedere i rapportini di quel giorno.</p>
     ${elenco.map(x => {
       const righe = x.nomi.map(n => {
         const s = stato.solleciti.get(chiaveSollecito(x.data, n));
@@ -1417,6 +1489,7 @@ function pannelloMancanti(mese, elenco) {
       </div>`;
     }).join('')}
     ${elencoAssenze(mese)}
+    ${elencoGiaInExcel(tuttiGiorni)}
   </div>`;
 }
 
@@ -1627,6 +1700,9 @@ async function togliAssenza(r) {
   }
   try { await deleteDoc(doc(db, 'rapportini', r.id)); avviso(`Assenza tolta: ${testo}`, 'ok'); }
   catch (err) { avviso(messaggioErrore(err), 'errore'); }
+  // la riga di Excel è cambiata: se il file del mese era già stato letto per i mancanti, si rilegge
+  const mese = String(r.data).slice(0, 7);
+  if (scelta === 'excel' && excelDelMese.get(mese)?.stato === 'ok') leggiExcelDelMese(mese);
 }
 
 // Elenco "Assenze segnate" del mese, in fondo al riquadro dei rapportini mancanti

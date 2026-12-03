@@ -740,3 +740,7 @@ button.o-p { cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .passi li { margin: 4px 0; }
 /* percorso della cartella collegata (9.3) */
 .percorso-cartella { overflow-wrap: anywhere; }
+/* rapportini mancanti: stato della lettura del file Excel (9.4) */
+.manc-excel { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: space-between; font-size: .88rem; padding: 6px 10px; border-radius: 6px; background: var(--evidenza); }
+.manc-excel.attenzione { background: var(--attenzione-sfondo); }
+.manc-assenze > summary { cursor: pointer; }

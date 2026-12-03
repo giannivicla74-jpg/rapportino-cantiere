@@ -89,6 +89,46 @@ const ExcelXlsm = (() => {
     return workers;
   }
 
+  // Righe già compilate del mese (9.4): per ogni giorno e operaio, la commessa (colonna C) e le ore (D..J) scritte,
+  // 1° e 2° turno insieme. Il foglio si percorre UNA volta sola (con migliaia di celle cercarle una per una è lento).
+  // Serve ai "Rapportini mancanti": chi ha qualcosa scritto a mano in Excel non è mancante.
+  async function readRigheCompilate(bytes) {
+    const zip = await open(bytes);
+    const sheetXml = await readText(zip, 'xl/worksheets/sheet1.xml');
+    const shared = await sharedStrings(zip);
+    const workers = [];
+    for (let index = 1; index <= 34; index++) {
+      const name = cellValue(sheetXml, shared, `B${2 + (index - 1) * 2}`).trim();
+      if (name) workers.push({ index, name });
+    }
+    const chiavi = { D: 'or', E: 'sd', F: 'on', G: 'sn', H: 'v', I: 'rol', J: 'malattia' };
+    const righe = new Map();
+    const re = /<c r="([C-J])(\d+)"([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;
+    let m;
+    while ((m = re.exec(sheetXml))) {
+      const [, col, rStr, attrs, inner] = m;
+      if (!inner) continue;
+      const row = parseInt(rStr);
+      if (row < 2 || row > 2 + 31 * 69 - 1) continue;
+      const pos = (row - 2) % 69;
+      if (pos > 67) continue; // riga di separazione tra un giorno e l'altro
+      let val;
+      if (/t="s"/.test(attrs)) { const v = inner.match(/<v>(\d+)<\/v>/); val = v ? decode(shared[parseInt(v[1])] || '') : ''; }
+      else if (/t="inlineStr"/.test(attrs)) val = decode(textOf(inner));
+      else { const v = inner.match(/<v>([^<]*)<\/v>/); val = v ? decode(v[1]) : ''; }
+      val = String(val).trim();
+      const n = parseFloat(val.replace(',', '.'));
+      if (col === 'C' ? !val : !(n > 0)) continue;
+      const giorno = Math.floor((row - 2) / 69) + 1, index = Math.floor(pos / 2) + 1;
+      const k = `${giorno}|${index}`;
+      const r = righe.get(k) || { giorno, index, commessa: '', ore: {} };
+      if (col === 'C') r.commessa = r.commessa || val;
+      else r.ore[chiavi[col]] = (r.ore[chiavi[col]] || 0) + n;
+      righe.set(k, r);
+    }
+    return { workers, righe: [...righe.values()] };
+  }
+
   // Turni da scrivere le cui righe in Excel contengono GIÀ dati diversi (es. lo stesso operaio in due rapportini
   // dello stesso giorno): scrivendo si perderebbero. Righe vuote o con dati identici non sono conflitti.
   async function findConflicts(bytes, day, records) {
@@ -289,5 +329,5 @@ const ExcelXlsm = (() => {
     return toBytes(zip);
   }
 
-  return { readCommesse, readWorkers, findConflicts, writePresenze, parseMonthAndYear, prepareNewMonth };
+  return { readCommesse, readWorkers, readRigheCompilate, findConflicts, writePresenze, parseMonthAndYear, prepareNewMonth };
 })();
