@@ -745,35 +745,3 @@ button.o-p { cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .manc-excel { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: space-between; font-size: .88rem; padding: 6px 10px; border-radius: 6px; background: var(--evidenza); }
 .manc-excel.attenzione { background: var(--attenzione-sfondo); }
 .manc-assenze > summary { cursor: pointer; }
-/* ---------- schede dei rapportini (Arrivati e Convalidati, 9.6) ---------- */
-.voce.scheda-rapp { display: grid; grid-template-columns: 58px minmax(0, 1fr) auto; align-items: center; gap: 4px 14px; padding: 10px 14px 10px 10px; box-shadow: var(--ombra); transition: border-color .15s, transform .15s; }
-button.voce.scheda-rapp:hover { transform: translateY(-1px); }
-.sr-cal { display: flex; flex-direction: column; align-items: center; justify-content: center; border-radius: 8px; background: var(--primario); color: var(--primario-testo); padding: 6px 0 5px; line-height: 1; }
-.sr-cal b { font-size: 1.45rem; font-weight: 800; }
-.sr-cal span { font-size: .68rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; margin-top: 3px; opacity: .9; }
-.sr-corpo { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-.sr-riga1 { display: flex; align-items: baseline; gap: 4px 10px; flex-wrap: wrap; }
-.sr-commessa { font-weight: 800; font-size: 1.02rem; padding: 1px 9px; border-radius: 6px; background: var(--evidenza); color: var(--primario); overflow-wrap: anywhere; }
-.sr-localita { font-weight: 600; color: var(--testo); }
-.sr-riga2 { display: flex; align-items: center; gap: 4px 14px; flex-wrap: wrap; font-size: .9rem; color: var(--testo-tenue); }
-.sr-operai { font-weight: 700; }
-.sr-destra { display: flex; align-items: center; gap: 10px; justify-content: flex-end; flex-wrap: wrap; }
-.sr-ora { font-size: .82rem; color: var(--testo-tenue); white-space: nowrap; }
-.sr-attesa { font-size: .78rem; font-weight: 800; padding: 2px 8px; border-radius: 10px; background: #fde7c8; color: #8a4b00; white-space: nowrap; }
-.sr-freccia { font-size: 1.6rem; line-height: 1; color: var(--testo-tenue); }
-button.voce.scheda-rapp:hover .sr-freccia { color: var(--primario); }
-.voce.scheda-rapp.vecchio { border-left: 5px solid #e08a1e; }
-.voce.scheda-rapp.vecchio .sr-cal { background: #e08a1e; }
-@media (max-width: 560px) {
-  .voce.scheda-rapp { grid-template-columns: 50px minmax(0, 1fr); }
-  .sr-destra { grid-column: 2; justify-content: flex-start; }
-  .sr-freccia { display: none; }
-}
-/* Arrivati: riepilogo e gruppi per giorno */
-.riepilogo-arrivati { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 4px; }
-.riepilogo-arrivati span { background: var(--carta); border: 1px solid var(--bordo); border-radius: 20px; padding: 4px 12px; font-size: .9rem; }
-.riepilogo-arrivati span b { font-size: 1.05rem; }
-.riepilogo-arrivati .attenzione { background: #fde7c8; border-color: #e0a46a; color: #8a4b00; }
-.gruppo-giorno { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
-.gruppo-titolo { display: flex; align-items: center; gap: 10px; font-size: .95rem; padding: 2px 2px 0; }
-.gruppo-titolo b { flex: 1; }
