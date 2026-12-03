@@ -1152,7 +1152,9 @@ function disegnaArrivati() {
   // (9.8, scelta di Gianni) rapportini raggruppati per giorno, dal più recente: "Mercoledì 02/12 · 5 rapportini"
   const giorni = [...new Set(lista.map(r => r.data))].sort().reverse();
   const titoloGiorno = d => { const t = giornoLungo(d); return t.charAt(0).toUpperCase() + t.slice(1, -5); };
-  $('listaArrivati').innerHTML = n ? giorni.map(d => {
+  // (9.9, scelta di Gianni) riepilogo in cima: quanti da convalidare e quanti operai (senza "in attesa da più giorni")
+  const operaiTot = lista.reduce((s, r) => s + operaiDelRapportino(r).length, 0);
+  $('listaArrivati').innerHTML = n ? `<div class="riepilogo-arrivati"><span><b>${n}</b> da convalidare</span><span><b>${operaiTot}</b> operai</span></div>` + giorni.map(d => {
     const delGiorno = lista.filter(r => r.data === d);
     return `<div class="gruppo-giorno">
       <div class="gruppo-titolo"><b>${esc(titoloGiorno(d))}</b><span class="periodo-conta">${delGiorno.length} rapportin${delGiorno.length === 1 ? 'o' : 'i'}</span></div>

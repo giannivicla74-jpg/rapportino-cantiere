@@ -749,3 +749,7 @@ button.o-p { cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .gruppo-giorno { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
 .gruppo-titolo { display: flex; align-items: center; gap: 10px; font-size: .95rem; padding: 2px 2px 0; }
 .gruppo-titolo b { flex: 1; }
+/* Arrivati: riepilogo in cima (9.9) */
+.riepilogo-arrivati { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 4px; }
+.riepilogo-arrivati span { background: var(--carta); border: 1px solid var(--bordo); border-radius: 20px; padding: 4px 12px; font-size: .9rem; }
+.riepilogo-arrivati span b { font-size: 1.05rem; }
