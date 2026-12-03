@@ -745,3 +745,7 @@ button.o-p { cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .manc-excel { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: space-between; font-size: .88rem; padding: 6px 10px; border-radius: 6px; background: var(--evidenza); }
 .manc-excel.attenzione { background: var(--attenzione-sfondo); }
 .manc-assenze > summary { cursor: pointer; }
+/* Arrivati raggruppati per giorno (9.8) */
+.gruppo-giorno { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.gruppo-titolo { display: flex; align-items: center; gap: 10px; font-size: .95rem; padding: 2px 2px 0; }
+.gruppo-titolo b { flex: 1; }

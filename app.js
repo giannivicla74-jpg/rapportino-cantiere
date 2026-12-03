@@ -1149,7 +1149,16 @@ function disegnaArrivati() {
   const n = lista.length;
   $('contaArrivati').textContent = n;
   $('contaArrivati').classList.toggle('zero', n === 0);
-  $('listaArrivati').innerHTML = n ? lista.map(voceRapportino).join('') : '<div class="nessuno">Nessun rapportino da convalidare</div>';
+  // (9.8, scelta di Gianni) rapportini raggruppati per giorno, dal più recente: "Mercoledì 02/12 · 5 rapportini"
+  const giorni = [...new Set(lista.map(r => r.data))].sort().reverse();
+  const titoloGiorno = d => { const t = giornoLungo(d); return t.charAt(0).toUpperCase() + t.slice(1, -5); };
+  $('listaArrivati').innerHTML = n ? giorni.map(d => {
+    const delGiorno = lista.filter(r => r.data === d);
+    return `<div class="gruppo-giorno">
+      <div class="gruppo-titolo"><b>${esc(titoloGiorno(d))}</b><span class="periodo-conta">${delGiorno.length} rapportin${delGiorno.length === 1 ? 'o' : 'i'}</span></div>
+      <div class="elenco">${delGiorno.map(voceRapportino).join('')}</div>
+    </div>`;
+  }).join('') : '<div class="nessuno">Nessun rapportino da convalidare</div>';
   // i rapportini mancanti dei Convalidati contano anche gli arrivati
   if (!$('vistaConvalidati').hidden && convalidati.length) disegnaConvalidati();
 }
