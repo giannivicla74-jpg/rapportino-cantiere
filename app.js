@@ -1132,15 +1132,39 @@ function voceRapportino(r) {
     ? `<div class="spunta-excel" title="Cartella: ${esc(r.cartellaExcel || '')}"><span class="spunta">✓</span>Scritto in Excel · ${esc(r.fileExcel)} · giorno ${giorno}</div>`
     : '<div class="spunta-excel no">⏳ Da scrivere in Excel</div>';
   const nOperai = (r.operai?.length || 0) - (r.operaiTolti?.length || 0) + (r.operaiAggiunti?.length || 0);
+  // (9.6) scheda con il giorno grande a sinistra (come un foglio di calendario), commessa in evidenza, icone
+  const [, mm, gg] = String(r.data || '').split('-');
+  const attesa = conv ? 0 : giorniDiAttesa(r.data);
   const sotto = r.assenza
     ? `<span class="etichetta-assenza">Assenza</span> ${esc(operaiDelRapportino(r).join(', '))} · segnata da ${esc(r.compilatoDaNome || '')}`
-    : `Caposquadra ${esc(r.caposquadraNome)} · ${nOperai} operai${r.correttoDaNome ? ' · corretto dall\'ufficio' : ''}`;
-  return `<button class="voce ${conv && r.fileExcel ? 'scritta' : ''}" data-id="${esc(r.id)}">
-    <div class="voce-princ">
-      <div class="voce-titolo">${esc(dataIT(r.data))} · ${esc(r.commessa)}${r.localita ? ` · ${esc(r.localita)}` : ''}</div>
-      <div class="voce-sotto">${sotto}</div>
+    : `<span title="Caposquadra">👷 ${esc(r.caposquadraNome)}</span><span class="sr-operai" title="Operai">👥 ${nOperai}</span>${r.correttoDaNome ? '<span class="tenue">corretto dall\'ufficio</span>' : ''}`;
+  const destra = conv
+    ? extra
+    : `<span class="sr-ora">${esc(orarioInvio(r))}</span>${attesa > 2 ? `<span class="sr-attesa">in attesa da ${attesa} giorni</span>` : ''}`;
+  return `<button class="voce scheda-rapp ${conv && r.fileExcel ? 'scritta' : ''} ${attesa > 2 ? 'vecchio' : ''}" data-id="${esc(r.id)}">
+    <div class="sr-cal"><b>${esc(gg || '')}</b><span>${esc(MESI_BREVI[Number(mm) - 1] || '')}</span></div>
+    <div class="sr-corpo">
+      <div class="sr-riga1"><span class="sr-commessa">${esc(r.commessa)}</span>${r.localita ? `<span class="sr-localita">${esc(r.localita)}</span>` : ''}</div>
+      <div class="sr-riga2">${sotto}</div>
       ${excel}
-    </div>${extra}</button>`;
+    </div>
+    <div class="sr-destra">${destra}<span class="sr-freccia" aria-hidden="true">›</span></div>
+  </button>`;
+}
+// Giorni passati dalla data del rapportino a oggi (per i rapportini che aspettano da tanto)
+function giorniDiAttesa(dataISO) {
+  const [a, m, g] = String(dataISO || '').split('-').map(Number);
+  if (!a) return 0;
+  const [oa, om, og] = oggiISO().split('-').map(Number);
+  return Math.round((Date.UTC(oa, om - 1, og) - Date.UTC(a, m - 1, g)) / 86400000);
+}
+// "inviato alle 17:02" se il giorno è lo stesso del rapportino, altrimenti "inviato il 02/12 alle 16:49"
+function orarioInvio(r) {
+  const d = r.inviatoIl?.toDate ? r.inviatoIl.toDate() : (r.inviatoIl ? new Date(r.inviatoIl) : null);
+  if (!d || isNaN(d)) return '';
+  const ora = d.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+  const giorno = d.toLocaleDateString('sv-SE');
+  return giorno === r.data ? `inviato alle ${ora}` : `inviato il ${giorno.slice(8, 10)}/${giorno.slice(5, 7)} alle ${ora}`;
 }
 
 function disegnaArrivati() {
@@ -1149,7 +1173,23 @@ function disegnaArrivati() {
   const n = lista.length;
   $('contaArrivati').textContent = n;
   $('contaArrivati').classList.toggle('zero', n === 0);
-  $('listaArrivati').innerHTML = n ? lista.map(voceRapportino).join('') : '<div class="nessuno">Nessun rapportino da convalidare</div>';
+  // (9.6) riepilogo in cima e rapportini raggruppati per giorno (dal più recente)
+  const operaiTot = lista.reduce((s, r) => s + operaiDelRapportino(r).length, 0);
+  const vecchi = lista.filter(r => giorniDiAttesa(r.data) > 2).length;
+  const giorni = [...new Set(lista.map(r => r.data))].sort().reverse();
+  const titoloGiorno = d => { const t = giornoLungo(d); return t.charAt(0).toUpperCase() + t.slice(1, -5); }; // "Mercoledì 02/12"
+  $('listaArrivati').innerHTML = n ? `
+    <div class="riepilogo-arrivati">
+      <span><b>${n}</b> da convalidare</span><span><b>${operaiTot}</b> operai</span>
+      ${vecchi ? `<span class="attenzione"><b>${vecchi}</b> in attesa da più di 2 giorni</span>` : ''}
+    </div>
+    ${giorni.map(d => {
+      const delGiorno = lista.filter(r => r.data === d);
+      return `<div class="gruppo-giorno">
+        <div class="gruppo-titolo"><b>${esc(titoloGiorno(d))}</b><span class="periodo-conta">${delGiorno.length} rapportin${delGiorno.length === 1 ? 'o' : 'i'}</span></div>
+        <div class="elenco">${delGiorno.map(voceRapportino).join('')}</div>
+      </div>`;
+    }).join('')}` : '<div class="nessuno">Nessun rapportino da convalidare</div>';
   // i rapportini mancanti dei Convalidati contano anche gli arrivati
   if (!$('vistaConvalidati').hidden && convalidati.length) disegnaConvalidati();
 }
