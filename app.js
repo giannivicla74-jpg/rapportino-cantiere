@@ -2112,7 +2112,7 @@ function disegnaFronte(r) {
         <div class="r-cella largo"><span class="r-et">COMMESSA:</span><div class="r-valore cliccabile" data-correggi-commessa title="Clicca per correggere la commessa">${val(r.commessa)}</div></div>
         <div class="r-cella"><span class="r-et">DATA:</span><div class="r-valore">${val(dataIT(r.data))}</div></div>
       </div>
-      <div class="r-riga"><div class="r-cella"><span class="r-et grande">LOCALIZZAZIONE DEL SITO:</span><div class="r-valore">${val(r.localita)}</div></div></div>
+      <div class="r-riga"><div class="r-cella"><span class="r-et grande">LOCALIZZAZIONE DEL SITO:</span><div class="r-valore cliccabile" data-correggi-localita title="Clicca per correggere la località">${val(r.localita)}</div></div></div>
       <div class="r-riga">
         <div class="r-cella largo"><span class="r-et">Caposquadra:</span><div class="r-valore">${val(r.caposquadraNome)}</div></div>
         <div class="r-cella"><span class="r-et">Responsabile di Commessa:</span><div class="r-valore">${val(r.responsabileCommessa)}</div></div>
@@ -2167,7 +2167,8 @@ function campiCorrezioni() {
 // ---- Orari della pagina 1 corretti dall'ufficio: sostituiscono quelli del caposquadra (non resta traccia di quelli vecchi)
 function impronteOrari(r) {
   // (9.5) anche la commessa: corretta dall'ufficio si salva insieme agli orari, negli stessi momenti
-  return JSON.stringify({ commessa: r.commessa || '', operai: (r.operai || []).map(o => [o.nome, ...CAMPI_ORARI.map(k => o[k] || '')]), mensa: [r.mensaDalle || '', r.mensaAlle || ''],
+  // (10.0) anche la località, allo stesso modo
+  return JSON.stringify({ commessa: r.commessa || '', localita: r.localita || '', operai: (r.operai || []).map(o => [o.nome, ...CAMPI_ORARI.map(k => o[k] || '')]), mensa: [r.mensaDalle || '', r.mensaAlle || ''],
     aggiunti: Object.entries(r.orariAggiunti || {}).sort(([a], [b]) => a.localeCompare(b)).map(([n, o]) => [n, ...CAMPI_ORARI.map(k => o[k] || '')]) });
 }
 const orariDaSalvare = () => impronteOrari(stato.aperto.dati) !== stato.aperto.orariSalvati;
@@ -2175,7 +2176,7 @@ const orariDaSalvare = () => impronteOrari(stato.aperto.dati) !== stato.aperto.o
 function campiOrari() {
   const r = stato.aperto.dati;
   const orariAggiunti = Object.fromEntries(Object.entries(r.orariAggiunti || {}).filter(([n]) => stato.aperto.aggiunti.includes(n)));
-  return orariDaSalvare() ? { commessa: r.commessa, operai: r.operai, orariAggiunti, mensaDalle: r.mensaDalle || '', mensaAlle: r.mensaAlle || '' } : {};
+  return orariDaSalvare() ? { commessa: r.commessa, localita: r.localita || '', operai: r.operai, orariAggiunti, mensaDalle: r.mensaDalle || '', mensaAlle: r.mensaAlle || '' } : {};
 }
 
 // ---- Commessa della pagina 1 corretta dall'ufficio (9.5, scelta di Gianni: solo la commessa, senza traccia).
@@ -2202,6 +2203,24 @@ async function correggiCommessa() {
   avviso(r.stato === 'convalidato'
     ? `Commessa cambiata in ${nuova}: premi "Riscrivi su Excel" per salvarla (e scriverla in Excel)`
     : `Commessa cambiata in ${nuova}: premi "Salva senza convalidare" o convalida per salvarla`, 'ok');
+}
+// ---- Località della pagina 1 corretta dall'ufficio (10.0, scelta di Gianni: senza traccia, come la commessa).
+// Non va in Excel: cambia il titolo nelle liste, la stampa e l'archivio.
+async function correggiLocalita() {
+  const r = stato.aperto.dati;
+  const vecchia = r.localita || '';
+  const ok = await conferma('Correggi la località', `
+    <p>Località scritta dal caposquadra: <b>${esc(vecchia) || '—'}</b></p>
+    <label class="campo"><span>Località giusta</span><input id="localitaNuova" type="text" maxlength="200" value="${esc(vecchia)}"></label>
+    <p class="aiuto">Non va in Excel. Poi salva o convalida (se è già convalidato: "Riscrivi su Excel", che aggiorna anche l'archivio).</p>`, 'Cambia località');
+  if (!ok) return;
+  const nuova = $('localitaNuova').value.trim();
+  if (nuova === vecchia) return;
+  r.localita = nuova;
+  ridisegnaRapportino();
+  avviso(r.stato === 'convalidato'
+    ? `Località cambiata: premi "Riscrivi su Excel" per salvarla (aggiorna anche l'archivio)`
+    : `Località cambiata: premi "Salva senza convalidare" o convalida per salvarla`, 'ok');
 }
 // Operai presenti con i loro orari: quelli del caposquadra (non tolti) e quelli aggiunti dall'ufficio
 function operaiConOrari() {
@@ -2296,6 +2315,7 @@ $('dettaglioFronte').addEventListener('click', e => {
   if (suOrari) { correggiOrariOperaio(suOrari.dataset.orariOperaio); return; }
   if (e.target.closest('[data-orari-mensa]')) { correggiPausaMensa(); return; }
   if (e.target.closest('[data-correggi-commessa]')) { correggiCommessa(); return; }
+  if (e.target.closest('[data-correggi-localita]')) { correggiLocalita(); return; }
   if (d.aggiungiRiga !== undefined) {
     // operaio senza X trovato nell'elenco completo: aggiunto dall'ufficio e messo nel primo blocco ore
     if (!aggiunti.includes(d.aggiungiRiga)) aggiunti.push(d.aggiungiRiga);
@@ -3283,7 +3303,7 @@ async function archiviaRapportino(r) {
 $('btnArchivia').onclick = async () => {
   const r = stato.aperto?.dati;
   if (!r) return;
-  if (orariDaSalvare()) { avviso('Hai cambiato orari o commessa: prima premi "Riscrivi su Excel"', 'errore'); return; }
+  if (orariDaSalvare()) { avviso('Hai cambiato orari, commessa o località: prima premi "Riscrivi su Excel"', 'errore'); return; }
   try {
     const p = await archiviaRapportino(r);
     $('infoArchivioRapportino').innerHTML = `✓ In archivio: <b>${esc(r.archivioPercorso)}/${esc(r.archivioFile)}</b>${r.archivioPdf ? ' · anche in PDF' : ''}`;
